@@ -1,4 +1,4 @@
-const CACHE = 'photoframe-v50';
+const CACHE = 'photoframe-v51';
 const ASSETS = [
   './', './index.html', './css/style.css?v=50', './favicon.svg', './manifest.webmanifest',
   './js/mobile-viewport.js?v=49',
@@ -9,7 +9,7 @@ const ASSETS = [
   './assets/maps/val-di-funes.json', './assets/maps/saint-petersburg.json',
   './vendor/vector-tile.mjs', './vendor/point-geometry.mjs', './vendor/pbf.mjs',
   './js/font-library.js', './js/canvas-renderer.js', './js/crop-editor.js', './js/collage-layouts.js', './js/collage-engine.js', './js/collage-studio.js', './js/collage-flow.js', './js/camera-cutout-library.js', './js/sticker-library.js',
-  './js/storage.js', './js/session-store.js', './js/batch-processor.js', './js/creative-tools.js', './js/app.js?v=49'
+  './js/storage.js', './js/session-store.js?v=51', './js/batch-processor.js', './js/creative-tools.js', './js/app.js?v=49'
 ];
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS))));
 self.addEventListener('activate', event => event.waitUntil(

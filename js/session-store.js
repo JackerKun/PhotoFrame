@@ -86,20 +86,26 @@ window.SessionStore = (() => {
   // ── 公开 API ─────────────────────────────────────────────────────────────
 
   /**
-   * 保存文件二进制（每张照片上传时调用一次）
+   * 保存文件二进制（每张照片导入时调用一次）
    * @param {string} id   job.id
    * @param {File}   file 原始 File 对象
    */
   async function saveFile(id, file) {
     const record = { id, name: file.name, type: file.type, lastModified: file.lastModified };
-    const write = open().then(() => idbPut('files', { ...record, blob: file })).catch(error => {
-      // WebKit may reject otherwise valid Blob/File values, including in private browsing.
-      if (!/preparing Blob\/File/i.test(error?.message || '')) throw error;
-      const fallback = bufferedWrite.then(async () => {
+    function saveBuffer() {
+      const pending = bufferedWrite.then(async () => {
         await idbPut('files', { ...record, buf: await file.arrayBuffer() });
       });
-      bufferedWrite = fallback.catch(() => {});
-      return fallback;
+      bufferedWrite = pending.catch(() => {});
+      return pending;
+    }
+    const write = open().then(() => {
+      // Safari can terminate its content process when an on-disk File is stored as a Blob.
+      if (navigator.vendor === 'Apple Computer, Inc.') return saveBuffer();
+      return idbPut('files', { ...record, blob: file }).catch(error => {
+        if (!/preparing Blob\/File/i.test(error?.message || '')) throw error;
+        return saveBuffer();
+      });
     });
     pendingFileWrites.set(id, write);
     try { await write; }

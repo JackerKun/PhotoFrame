@@ -8,6 +8,34 @@ function photo(name, width, height) {
   return { name: `${name}.svg`, mimeType: 'image/svg+xml', buffer: Buffer.from(svg) };
 }
 
+test('Safari saves original photo bytes and restores the imported draft', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop');
+  await page.addInitScript(() => Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' }));
+  await page.goto('/');
+  const original = photo('safari-original', 900, 600);
+  await page.locator('#file-input').setInputFiles(original);
+  await expect(page.locator('.strip-item img')).toHaveCount(1);
+
+  await expect.poll(() => page.evaluate(async () => {
+    const db = await SessionStore.open();
+    const request = db.transaction('files').objectStore('files').getAll();
+    const records = await new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    return records.map(({ name, buf }) => [name, buf?.byteLength]);
+  })).toEqual([[original.name, original.buffer.length]]);
+
+  await expect.poll(() => page.evaluate(async () => (await SessionStore.restoreSession()).jobs.length)).toBe(1);
+  await page.reload();
+  await expect(page.locator('.strip-item img')).toHaveCount(1);
+  const restored = await page.evaluate(async () => {
+    const { jobs } = await SessionStore.restoreSession();
+    return jobs[0].file.text();
+  });
+  expect(restored).toBe(original.buffer.toString());
+});
+
 test('matches each imported photo and navigates the bottom filmstrip', async ({ page }, testInfo) => {
   await page.goto('/');
   await page.locator('#file-input').setInputFiles([
