@@ -75,7 +75,14 @@ window.CreativeTools = (() => {
           <button id="creative-close" class="btn creative-close" type="button" aria-label="关闭作品工具">关闭 <span aria-hidden="true">×</span></button>
         </header>
         <nav class="creative-nav" aria-label="作品工具分类">
-          ${[['style','配色与签名','M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 0-4h-1a2 2 0 0 1 0-4h5a4 4 0 0 0 4-4c0-4-4-6-9-6Z'],['pick','选片','m8 12 3 3 5-6M4 3h16v18H4z'],['project','工程','M3 7V4h6l3 3h9v13H3z'],['contact','联系表','M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18'],['recipes','多规格导出','M4 4h10v10H4zM10 18v3h11V10h-3'],['carousel','连续多页','M2 6h8v12H2zM14 6h8v12h-8zM10 12h4']].map(([key,label,path]) => `<button type="button" class="btn" data-page="${key}" aria-pressed="${key === 'style'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg><span>${label}</span></button>`).join('')}
+          ${[
+            ['style', '配色与签名', '配色签名', 'M12 3a9 9 0 1 0 0 18h1a2 2 0 1 0 0-4h-1a2 2 0 0 1 0-4h5a4 4 0 0 0 4-4c0-4-4-6-9-6Z'],
+            ['pick', '选片', '选片', 'm8 12 3 3 5-6M4 3h16v18H4z'],
+            ['project', '工程', '工程', 'M3 7V4h6l3 3h9v13H3z'],
+            ['contact', '联系表', '联系表', 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18'],
+            ['recipes', '多规格导出', '多规格', 'M4 4h10v10H4zM10 18v3h11V10h-3'],
+            ['carousel', '连续多页', '多页', 'M2 6h8v12H2zM14 6h8v12h-8zM10 12h4'],
+          ].map(([key, label, shortLabel, path]) => `<button type="button" class="btn" data-page="${key}" aria-label="${label}" aria-pressed="${key === 'style'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg><span class="creative-nav-full">${label}</span><span class="creative-nav-short">${shortLabel}</span></button>`).join('')}
         </nav>
         <div class="creative-scope"><label><span>处理范围</span><select id="creative-scope"><option value="all">全部照片</option><option value="keep">仅保留</option><option value="pending">仅待定</option><option value="selected">胶片条中选中的照片</option></select></label><span id="creative-count"></span></div>
         <div class="creative-body">

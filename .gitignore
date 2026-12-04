@@ -1,6 +1,9 @@
 .worktrees/
-.claude/worktrees/
+/.codex/
+/.claude/
+/.superpowers/
 node_modules/
 .DS_Store
 test-results/
 playwright-report/
+/小红书/

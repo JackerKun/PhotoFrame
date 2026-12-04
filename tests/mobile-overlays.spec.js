@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const path = require('node:path');
 const sample = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><path fill="#508b82" d="M0 0h1200v800H0z"/><circle cx="800" cy="260" r="110" fill="#f3d7a2"/></svg>',
 );
@@ -9,6 +10,7 @@ test.beforeEach(async ({ page }, testInfo) => {
 });
 async function openPanel(page, panel) {
   await page.locator(`.mobile-nav-tab[data-panel="${panel}"]`).tap();
+  if (panel === 'border') await page.locator('#btn-mobile-live-more').tap();
   await expect(page.locator('#panel-left')).toHaveClass(/mobile-open/);
 }
 async function hitTarget(locator) {
@@ -31,14 +33,158 @@ async function upload(page) {
   await expect(page.locator('#btn-export-single')).toBeEnabled();
 }
 
-test('mobile sheet inputs receive the touch above their backdrop', async ({ page }) => {
+test('mobile information opens the photo picker, then focuses the direct title field above the canvas dock', async ({ page }) => {
   await openPanel(page, 'info');
-  const location = page.locator('#input-location');
-  await hitTarget(location);
-  await location.tap();
-  await expect(location).toBeFocused();
-  await location.fill('上海 · 外滩');
+  const picker = page.locator('#btn-info-upload');
+  await hitTarget(picker);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), picker.tap()]);
+  await chooser.setFiles({ name: 'caption.svg', mimeType: 'image/svg+xml', buffer: sample });
+  const title = page.getByRole('textbox', { name: '主标题', exact: true });
+  await expect(title).toHaveCSS('font-size', '16px');
+  await expect(title).toHaveCSS('touch-action', 'manipulation');
+  await hitTarget(title);
+  await title.tap();
+  await expect(title).toBeFocused();
+  expect(await page.evaluate(() => visualViewport.scale)).toBe(1);
+  await title.fill('上海 · 外滩');
   await expect(page.locator('#panel-left')).toHaveClass(/mobile-open/);
+  const infoTab = page.locator('.mobile-nav-tab[data-panel="info"]');
+  await expect(page.locator('#mobile-sheet-title')).toHaveText('信息');
+  await page.locator('#btn-close-mobile-panel').tap();
+  await expect(page.locator('#mobile-panel-backdrop')).toBeHidden();
+  await expect(infoTab).toBeFocused();
+  await openPanel(page, 'info');
+  await expect(title).toHaveValue('上海 · 外滩');
+  await infoTab.tap();
+  await expect(infoTab).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#mobile-panel-backdrop')).toBeHidden();
+  await infoTab.press('Enter');
+  await expect(page.locator('#btn-close-mobile-panel')).toBeFocused();
+});
+
+test('the compact info dock resolves existing metadata and edits the selected caption from the sizing tool', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await upload(page);
+  await openPanel(page, 'info');
+  const summary = page.locator('#info-automatic > summary');
+  const location = page.locator('#input-location');
+  const title = page.getByRole('textbox', { name: '主标题', exact: true });
+  const subtitle = page.getByRole('textbox', { name: '副标题', exact: true });
+  await expect(location).toBeHidden();
+  const canvas = page.locator('#canvas-preview');
+  await expect(canvas).toBeVisible();
+  const dock = await page.locator('#panel-left').boundingBox();
+  expect(dock.height).toBeLessThan(180);
+  let image = await canvas.boundingBox();
+  expect(image.y + image.height).toBeLessThanOrEqual(dock.y + 1);
+
+  await summary.tap();
+  await location.fill('绍兴');
+  await page.locator('#input-camera').fill('南京');
+  await page.locator('#input-film').fill('北京');
+  await expect(title).toHaveValue('绍兴');
+  await expect(subtitle).toHaveValue('南京 / 北京');
+  await summary.tap();
+  await title.fill('桥上看水');
+  await expect(page.locator('#input-title-tpl')).toHaveValue('{location}');
+  await expect.poll(() => page.evaluate(() => Boolean(CanvasRenderer.getLastLayout()?.textBounds))).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('320x568-info-captions.png') });
+  await page.locator('#btn-close-mobile-panel').tap();
+  await page.locator('#btn-text-pos').tap();
+  await page.getByRole('button', { name: '副标题字号', exact: true }).tap();
+  const edit = page.getByRole('button', { name: '编辑副标题', exact: true });
+  await hitTarget(edit);
+  await page.screenshot({ path: testInfo.outputPath('320x568-info-edit-shortcut.png') });
+  await edit.tap();
+  await expect(subtitle).toBeFocused();
+  await expect(subtitle).toHaveValue('南京 / 北京');
+  await subtitle.fill('');
+  await page.locator('#btn-close-mobile-panel').tap();
+  await expect.poll(() => page.evaluate(async () => {
+    const { jobs } = await SessionStore.restoreSession();
+    return jobs.find(job => job.file.name === 'one.svg')?.infoOverrides.subtitleText;
+  })).toBe('');
+  await page.reload();
+  await expect(page.locator('#btn-export-single')).toBeEnabled();
+  await openPanel(page, 'info');
+  await expect(title).toHaveValue('桥上看水');
+  await expect(subtitle).toHaveValue('');
+  await summary.tap();
+  await page.getByRole('button', { name: '副标题使用模板' }).tap();
+  await expect(subtitle).toHaveValue('南京 / 北京');
+  image = await canvas.boundingBox();
+  expect(image.height).toBeGreaterThan(50);
+});
+
+test('editor gestures stay inside the canvas or control while page zoom remains available elsewhere', async ({ page }) => {
+  await upload(page);
+  const measure = () => page.evaluate(() => {
+    const permitsGesture = selector => document.querySelector(selector).dispatchEvent(
+      new Event('gesturestart', { bubbles: true, cancelable: true }),
+    );
+    return {
+      preview: permitsGesture('#preview-wrapper'),
+      toolbar: permitsGesture('#btn-zoom-in'),
+      outsideEditor: permitsGesture('.preview-toolbar'),
+      scale: visualViewport.scale,
+      viewport: document.querySelector('meta[name="viewport"]').content,
+    };
+  });
+  const before = await measure();
+  expect(before).toMatchObject({ preview: false, toolbar: false, outsideEditor: true, scale: 1 });
+  expect(before.viewport).not.toMatch(/user-scalable|maximum-scale/);
+  const zoom = page.locator('#btn-zoom-in');
+  await zoom.tap();
+  await zoom.tap();
+  await expect(page.locator('#btn-mobile-zoom-fit')).not.toHaveText('适应');
+  expect((await measure()).scale).toBe(1);
+});
+
+test('the mobile filmstrip opens on demand and can add or switch photos', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await upload(page);
+  const toggle = page.getByRole('button', { name: /照片列表/ });
+  const strip = page.locator('#filmstrip-bar');
+  const workspace = page.locator('#preview-wrapper');
+  await expect(strip).toBeHidden();
+  await expect(toggle).toHaveAccessibleName('照片列表，2 张');
+  const before = await workspace.boundingBox();
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(strip).toBeVisible();
+  expect((await workspace.boundingBox()).height).toBeLessThan(before.height);
+  await page.screenshot({ path: testInfo.outputPath('320x568-filmstrip-open.png') });
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: '继续添加照片' }).tap(),
+  ]);
+  await chooser.setFiles({ name: 'added.svg', mimeType: 'image/svg+xml', buffer: sample });
+  await expect(page.locator('.strip-item img')).toHaveCount(3);
+  await page.locator('.strip-item').last().tap();
+  await expect(page.locator('.strip-item.active')).toHaveAttribute('aria-label', 'added.svg');
+  await toggle.tap();
+  await expect(toggle).toHaveAccessibleName('照片列表，3 张');
+  await expect(strip).toBeHidden();
+  expect((await workspace.boundingBox()).height).toBe(before.height);
+  await toggle.press('Enter');
+  await expect(page.locator('.strip-item.active')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(strip).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('320x568-filmstrip-closed.png') });
+});
+
+test('the export sheet can save the current photo without scrolling to an action', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openPanel(page, 'export');
+  const save = page.getByRole('button', { name: '保存当前照片', exact: true }).and(page.locator('#btn-mobile-export-single'));
+  await expect(save).toBeDisabled();
+  await upload(page);
+  await expect(save).toBeInViewport();
+  const [download] = await Promise.all([page.waitForEvent('download'), save.tap()]);
+  expect(download.suggestedFilename()).toBe('one_frame_01.jpg');
+  expect(await download.failure()).toBeNull();
+  await expect(page.locator('#toast')).toContainText('保存成功');
 });
 
 for (const theme of ['studio', 'darkroom', 'warm', 'midnight']) {
@@ -47,23 +193,182 @@ for (const theme of ['studio', 'darkroom', 'warm', 'midnight']) {
     await page.locator('#theme-select').selectOption(theme);
     for (const [panel, id] of [
       ['presets', 'preset-search'],
-      ['info', 'input-subtitle-tpl'],
+      ['info', 'input-subtitle'],
       ['border', 'border-top-num'],
       ['stickers', 'sticker-search'],
       ['export', 'output-filename'],
     ]) {
       await openPanel(page, panel);
+      if (panel === 'presets') await page.locator('#btn-mobile-preset-tools').tap();
       const control = page.locator('#' + id);
       await hitTarget(control);
       await control.tap();
       await expect(control).toBeFocused();
       await expect(page.locator('#panel-left')).toHaveClass(/mobile-open/);
-      await page.locator('#mobile-panel-backdrop').tap({ position: { x: 8, y: 8 } });
+      await expect(page.locator('#mobile-panel-backdrop')).toBeHidden();
+      await page.locator('#btn-close-mobile-panel').tap();
       await expect(page.locator('#panel-left')).not.toHaveClass(/mobile-open/);
       await expect(page.locator('#mobile-panel-backdrop')).toBeHidden();
     }
   });
 }
+
+test('mobile presets swipe horizontally below the image and apply without covering it', async ({ page, context }, testInfo) => {
+  await page.locator('#file-input').setInputFiles(path.join(__dirname, '../docs/screenshots/demo-photo.jpg'));
+  await expect(page.locator('.strip-item img')).toHaveCount(1);
+  await openPanel(page, 'presets');
+  const canvas = page.locator('#canvas-preview');
+  const dock = page.locator('#panel-left');
+  const grid = page.locator('#preset-grid');
+  const panelBox = await dock.boundingBox();
+  const imageBox = await canvas.boundingBox();
+  const toolbarBox = await page.locator('.preview-toolbar').boundingBox();
+  expect(imageBox.y + imageBox.height).toBeLessThanOrEqual(panelBox.y + 1);
+  expect(toolbarBox.y + toolbarBox.height).toBeLessThanOrEqual(panelBox.y + 1);
+  expect(panelBox.height).toBeLessThanOrEqual(120);
+  await expect(page.locator('#mobile-panel-backdrop')).toBeHidden();
+  await expect(grid.locator('image.preset-photo-preview').first()).toBeVisible();
+
+  const bounds = await grid.boundingBox();
+  const cdp = await context.newCDPSession(page);
+  const y = bounds.y + bounds.height / 2;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: bounds.x + bounds.width - 25, y }] });
+  for (const offset of [40, 75, 105, 150, 210]) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: bounds.x + bounds.width - 25 - offset, y }] });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(() => grid.evaluate(el => el.scrollLeft)).toBeGreaterThan(100);
+  const before = await canvas.evaluate(el => el.toDataURL());
+  await grid.locator('[data-id="66"]').tap();
+  await expect(grid.locator('.preset-card.active')).toHaveAttribute('data-id', '66');
+  await expect.poll(() => canvas.evaluate(el => el.toDataURL())).not.toBe(before);
+  await page.screenshot({ path: testInfo.outputPath('390x844-mobile-presets.png') });
+  await page.locator('#btn-mobile-preset-tools').tap();
+  await expect(page.locator('#preset-search')).toBeVisible();
+  await expect(page.locator('#mobile-panel-backdrop')).toBeHidden();
+  await page.locator('#btn-mobile-preset-tools').tap();
+  await expect(page.locator('#preset-search')).toBeHidden();
+});
+
+test('mobile border and type sliders update a fully visible portrait before the finger lifts', async ({ page, context }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const portrait = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200"><path fill="#59786e" d="M0 0h800v1200H0z"/><circle fill="#e0ba85" cx="510" cy="340" r="140"/><path fill="#293e3d" d="M0 1200V800l380-250 420 400v250z"/></svg>');
+  await page.locator('#file-input').setInputFiles({ name: 'portrait.svg', mimeType: 'image/svg+xml', buffer: portrait });
+  await expect(page.locator('.strip-item img')).toHaveCount(1);
+  await openPanel(page, 'info');
+  await page.locator('#input-title').fill('上海 · 外滩');
+  await page.locator('#input-subtitle').fill('2026 · 胶片');
+  await page.locator('#btn-close-mobile-panel').tap();
+  const backdrop = page.locator('#mobile-panel-backdrop');
+  const canvas = page.locator('#canvas-preview');
+  const range = page.locator('#mobile-live-range');
+  const cdp = await context.newCDPSession(page);
+
+  async function assertUncovered(by) {
+    const bounds = await canvas.boundingBox();
+    const control = await by.boundingBox();
+    expect(bounds.y).toBeGreaterThanOrEqual(44);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(control.y + 1);
+    const hit = await canvas.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 3) === el;
+    });
+    expect(hit).toBe(true);
+    await expect(backdrop).toBeHidden();
+  }
+
+  async function dragBeforeRelease(verify) {
+    const box = await range.boundingBox();
+    const y = box.y + box.height / 2;
+    const value = await range.evaluate(el => (Number(el.value) - Number(el.min)) / (Number(el.max) - Number(el.min)));
+    const start = { id: 1, x: box.x + 9 + (box.width - 18) * value, y };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+    try {
+      for (const fraction of [.6, .7, .8]) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove', touchPoints: [{ id: 1, x: box.x + box.width * fraction, y }],
+        });
+      }
+      await verify();
+    } finally {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+  }
+
+  await page.locator('.mobile-nav-tab[data-panel="border"]').tap();
+  const quick = page.locator('#mobile-live-adjustment');
+  await expect(quick).toBeVisible();
+  await expect(range).toHaveAccessibleName('下边框');
+  await assertUncovered(quick);
+  const bottom = () => page.evaluate(() => CanvasRenderer.getLastLayout()?.bBottom);
+  await expect.poll(bottom).toBeGreaterThan(0);
+  const beforeBorder = await bottom();
+  await dragBeforeRelease(async () => await expect.poll(bottom).toBeGreaterThan(beforeBorder));
+  await page.screenshot({ path: testInfo.outputPath('320x568-live-border.png') });
+  const currentBorder = await range.inputValue();
+  await page.locator('#btn-mobile-live-more').tap();
+  await expect(page.locator('#border-bottom')).toHaveValue(currentBorder);
+  await assertUncovered(page.locator('#panel-left'));
+  await page.screenshot({ path: testInfo.outputPath('320x568-live-advanced.png') });
+  await page.locator('#btn-close-mobile-panel').tap();
+
+  await page.locator('#btn-text-pos').tap();
+  await expect(range).toHaveAccessibleName('主标题字号');
+  await assertUncovered(quick);
+  await expect(page.locator('#text-pos-handle')).toBeVisible();
+  const pixels = () => canvas.evaluate(el => el.toDataURL());
+  const beforeText = await pixels();
+  await dragBeforeRelease(async () => await expect.poll(pixels).not.toBe(beforeText));
+  await page.screenshot({ path: testInfo.outputPath('320x568-live-type.png') });
+  const titleSize = await range.inputValue();
+  await page.locator('#btn-mobile-undo').tap();
+  await expect(range).not.toHaveValue(titleSize);
+  await page.locator('#btn-mobile-redo').tap();
+  await expect(range).toHaveValue(titleSize);
+  await page.getByRole('button', { name: '副标题字号' }).tap();
+  await expect(range).toHaveAccessibleName('副标题字号');
+  await page.locator('#btn-mobile-live-done').tap();
+  await expect(quick).toBeHidden();
+  await expect(page.locator('#text-pos-handle')).toBeHidden();
+  await expect(page.locator('#btn-text-pos')).toBeFocused();
+});
+
+test('mobile crop keeps all transforms in one usable icon row', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await upload(page);
+  await page.locator('#btn-adjust-crop').tap();
+  const overlay = page.locator('#crop-overlay');
+  await expect(overlay).toBeVisible();
+  await expect(page.locator('.topbar')).toBeHidden();
+  await expect(page.locator('.mobile-nav')).toBeHidden();
+  const controls = overlay.getByRole('button');
+  await expect(controls).toHaveCount(7);
+  const row = await Promise.all((await controls.all()).map(button => button.boundingBox()));
+  for (const bounds of row) {
+    expect(bounds.y).toBe(row[0].y);
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+    expect(bounds.width).toBeGreaterThanOrEqual(34);
+    expect(bounds.height).toBeGreaterThanOrEqual(34);
+  }
+  await expect(overlay.getByRole('button', { name: '右转 90°' }).locator('.mobile-action-icon')).toBeVisible();
+  await overlay.getByRole('button', { name: '右转 90°' }).tap();
+  await overlay.getByRole('button', { name: '水平翻转' }).tap();
+  await page.screenshot({ path: testInfo.outputPath('320x568-mobile-crop.png') });
+  const canvas = page.locator('#crop-canvas');
+  const title = await page.locator('#crop-title').innerText();
+  const size = () => canvas.evaluate(el => el.width / devicePixelRatio);
+  await page.setViewportSize({ width: 740, height: 390 });
+  await expect.poll(size).toBe(740);
+  await expect(page.locator('#crop-title')).toHaveText(title);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect.poll(size).toBe(320);
+  await overlay.getByRole('button', { name: '完成构图' }).tap();
+  await expect(overlay).toBeHidden();
+  await expect(page.locator('#btn-adjust-crop')).toHaveClass(/has-crop/);
+  await expect(page.locator('#btn-mobile-filmstrip')).toBeVisible();
+  await expect(page.locator('#filmstrip-bar')).toBeHidden();
+});
 
 test('save-preset dialog and its buttons are above an open mobile sheet', async ({ page }) => {
   await openPanel(page, 'presets');
@@ -138,6 +443,7 @@ test('choosing a collage dismisses the sheet and its photo picker and crop contr
   await expect(page.locator('#photo-picker-overlay')).toBeHidden();
   await slot.getByRole('button', { name: '裁切', exact: true }).tap();
   await expect(page.locator('#crop-overlay')).toBeVisible();
+  await expect(page.locator('#crop-transform-tools')).toBeHidden();
   await hitTarget(page.locator('#btn-crop-cancel'));
   await page.locator('#btn-crop-cancel').tap();
   await expect(page.locator('#crop-overlay')).toBeHidden();
@@ -155,7 +461,6 @@ test('orientation changes clear stale mobile backdrops and allow reopening tools
   await expect(page.locator('#mobile-panel-backdrop')).toHaveAttribute('hidden', '');
   await page.setViewportSize({ width: 390, height: 844 });
   await openPanel(page, 'info');
-  await hitTarget(page.locator('#input-location'));
-  await page.locator('#input-location').tap();
-  await expect(page.locator('#input-location')).toBeFocused();
+  await hitTarget(page.locator('#btn-info-upload'));
+  await expect(page.locator('#btn-info-upload')).toBeVisible();
 });

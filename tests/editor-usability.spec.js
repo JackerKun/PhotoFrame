@@ -8,7 +8,13 @@ async function upload(page, names = ['one.svg', 'two.svg']) {
   await expect.poll(() => page.locator('#canvas-preview').evaluate(canvas => canvas.width)).toBeGreaterThan(1);
 }
 async function openPanel(page, name, testInfo) {
-  await page.locator(testInfo.project.name === 'mobile' ? `.mobile-nav-tab[data-panel="${name}"]` : `.panel-tab[data-tab="${name}"]`).click();
+  const mobile = testInfo.project.name === 'mobile';
+  await page.locator(mobile ? `.mobile-nav-tab[data-panel="${name}"]` : `.panel-tab[data-tab="${name}"]`).click();
+  if (mobile && name === 'border') {
+    const more = page.locator('#btn-mobile-live-more');
+    await expect(more.or(page.locator('#tab-border')).filter({ visible: true })).toHaveCount(1);
+    if (await more.isVisible()) await more.tap();
+  }
 }
 
 test('shares grouped system fonts across titles and extra lines, and remembers folds', async ({ page }, testInfo) => {

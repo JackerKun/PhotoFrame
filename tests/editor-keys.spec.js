@@ -18,7 +18,11 @@ test('Enter completes composition from a focused tool and entering composition e
 });
 
 test('restored old panorama defaults update but custom border edits are retained',async({page})=>{
- await start(page);await expect.poll(()=>page.evaluate(async()=>(await SessionStore.restoreSession()).sessionState?.projectPresets?.length||0)).toBeGreaterThan(0);
+ await start(page);
+ await expect.poll(() => page.evaluate(async () => {
+   const { jobs, sessionState } = await SessionStore.restoreSession();
+   return Boolean(jobs.length === 2 && sessionState?.projectPresets?.length);
+ })).toBe(true);
  await page.evaluate(async()=>{const {sessionState}=await SessionStore.restoreSession();sessionState.activePresetId='612-h';const p=sessionState.projectPresets.find(p=>p.id==='612-h');Object.assign(p.border,{top:.04,bottom:.26,left:.03,right:.03});const custom=sessionState.projectPresets.find(p=>p.id==='617');custom.border.top=.17;await SessionStore.saveSessionState(sessionState);});await page.reload();await expect(page.locator('.strip-item img')).toHaveCount(2);
  // The persisted catalog after restoration should contain the upgraded default and retain edits.
  await page.locator('#btn-adjust-crop').click();await expect(page.locator('#crop-overlay')).toBeVisible();await page.keyboard.press('Escape');await expect.poll(()=>page.evaluate(async()=>{const {sessionState}=await SessionStore.restoreSession();return sessionState.projectPresets.find(p=>p.id==='612-h').border.top;})).toBe(.10);expect(await page.evaluate(async()=>{const {sessionState}=await SessionStore.restoreSession();return sessionState.projectPresets.find(p=>p.id==='617').border.top;})).toBe(.17);

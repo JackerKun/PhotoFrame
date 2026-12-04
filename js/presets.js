@@ -523,7 +523,7 @@ window.PRESETS = [
     isCustom: false,
   },
 
-  // ─── 拍立得 & Instax ──────────────────────────────────────────────────────
+  // ─── 旧版即时相纸预设 ID 与既有工程设置 ────────────────────────────────────────
   {
     id: 'polaroid-classic',
     name: '宝丽来风格',
@@ -535,7 +535,7 @@ window.PRESETS = [
     infoBar: {
       enabled: true,
       titleTemplate: '{location}',
-      subtitleTemplate: '{date}',
+      subtitleTemplate: '{camera} / {film} · {date}',
       titleFont: 'Georgia',
       subtitleFont: 'system-ui',
       titleFontSize: 0.022,
@@ -636,6 +636,13 @@ window.PRESETS = [
   },
 ];
 
+window.PRESETS = window.PRESETS.map(preset => {
+  const instant = InstantFrames.presets.find(item => item.id === preset.id);
+  return instant ? { ...instant, autoMatch: true, border: { ...preset.border, instant: instant.border.instant }, infoBar: preset.infoBar } : preset;
+});
+const legacyPresetIds = new Set(window.PRESETS.map(preset => preset.id));
+window.PRESETS.push(...InstantFrames.presets.filter(preset => !legacyPresetIds.has(preset.id)));
+
 // 分类列表
 window.PRESET_CATEGORIES = [
   { id: 'all',    label: '全部' },
@@ -644,7 +651,8 @@ window.PRESET_CATEGORIES = [
   { id: 'wide',   label: '宽幅全景' },
   { id: 'social', label: '社交媒体' },
   { id: 'print',  label: '冲印尺寸' },
-  { id: 'film',    label: '特定胶卷' },
+  { id: 'polaroid', label: '宝丽来' },
+  { id: 'instax', label: '拍立得' },
   { id: 'film-frame', label: '胶片边框' },
   { id: 'collage', label: '拼图' },
   { id: 'custom',  label: '自定义' },

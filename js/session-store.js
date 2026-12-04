@@ -6,12 +6,14 @@
  *   jobs    — job 的所有元数据字段（不含 File 对象）
  *   session — { key: 'state', activePresetId, activeJobId }
  *
- * 文件二进制数据以 ArrayBuffer 形式存储，恢复时重建为 File 对象。
+ * 恢复兼容 Blob 和 ArrayBuffer 两种二进制记录。
  */
 window.SessionStore = (() => {
   const DB_NAME    = 'PhotoFrameDB';
   const DB_VERSION = 3;
   let _db = null;
+  const pendingFileWrites = new Map();
+  let bufferedWrite = Promise.resolve();
 
   // ── 打开数据库 ───────────────────────────────────────────────────────────
   function open() {
@@ -89,14 +91,19 @@ window.SessionStore = (() => {
    * @param {File}   file 原始 File 对象
    */
   async function saveFile(id, file) {
-    await open();
-    await idbPut('files', {
-      id,
-      name:         file.name,
-      type:         file.type,
-      lastModified: file.lastModified,
-      blob:         file,
+    const record = { id, name: file.name, type: file.type, lastModified: file.lastModified };
+    const write = open().then(() => idbPut('files', { ...record, blob: file })).catch(error => {
+      // WebKit may reject otherwise valid Blob/File values, including in private browsing.
+      if (!/preparing Blob\/File/i.test(error?.message || '')) throw error;
+      const fallback = bufferedWrite.then(async () => {
+        await idbPut('files', { ...record, buf: await file.arrayBuffer() });
+      });
+      bufferedWrite = fallback.catch(() => {});
+      return fallback;
     });
+    pendingFileWrites.set(id, write);
+    try { await write; }
+    finally { if (pendingFileWrites.get(id) === write) pendingFileWrites.delete(id); }
   }
 
   /**
@@ -113,6 +120,7 @@ window.SessionStore = (() => {
    * @param {string} id  job.id
    */
   async function deleteJob(id) {
+    await Promise.allSettled([pendingFileWrites.get(id)]);
     await open();
     await Promise.all([
       idbDelete('files', id),
@@ -163,6 +171,7 @@ window.SessionStore = (() => {
    * 清除所有持久化数据
    */
   async function clearAll() {
+    await Promise.allSettled(pendingFileWrites.values());
     await open();
     await Promise.all([
       idbClear('files'),
@@ -193,6 +202,7 @@ window.SessionStore = (() => {
   }
 
   async function replaceSession(jobs, sessionState, persistOriginals = true) {
+    await Promise.allSettled(pendingFileWrites.values());
     await open();
     return new Promise((resolve, reject) => {
       const tx = _db.transaction(['files', 'jobs', 'session'], 'readwrite');

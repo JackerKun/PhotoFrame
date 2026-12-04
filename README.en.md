@@ -297,10 +297,10 @@ The project uses vanilla JavaScript, HTML5 Canvas, exifr, heic2any, UTIF, JSZip 
 
 Run `node scripts/screenshots.cjs` to reproduce the documentation with isolated browser contexts and synthetic inputs. Google Chrome is used by default. See [capture notes](docs/screenshots/README.md) for browser and output overrides.
 
-The Chinese PDF manual is generated from the user-facing sections of `README.md`. Rebuild it with Python, `reportlab` and a Chinese-capable TrueType font:
+The illustrated Chinese PDF guide is built from the local examples and screenshots. Rebuild it with Python, ReportLab, Pillow and a Chinese-capable TrueType font.
 
 ```bash
-python3 -m pip install reportlab
+python3 -m pip install reportlab pillow
 python3 scripts/build-user-guide.py --font /path/to/chinese.ttf
 ```
 

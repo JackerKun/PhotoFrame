@@ -1,9 +1,9 @@
-const CACHE = 'photoframe-v41';
+const CACHE = 'photoframe-v45';
 const ASSETS = [
   './', './index.html', './css/style.css', './favicon.svg', './manifest.webmanifest',
   './vendor/exifr-lite.umd.js', './vendor/jszip.min.js', './vendor/FileSaver.min.js',
   './vendor/heic2any.min.js', './vendor/UTIF.js',
-  './js/presets.js', './js/film-stocks.js', './js/film-frame.js', './js/exif-reader.js', './js/image-decoder.js',
+  './js/instant-frames.js', './js/presets.js', './js/film-stocks.js', './js/film-frame.js', './js/exif-reader.js', './js/image-decoder.js',
   './js/photo-orientation.js', './js/terrain-map.js', './js/city-map.js', './js/terrain-map-editor.js',
   './assets/maps/val-di-funes.json', './assets/maps/saint-petersburg.json',
   './vendor/vector-tile.mjs', './vendor/point-geometry.mjs', './vendor/pbf.mjs',

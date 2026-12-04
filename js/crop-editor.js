@@ -27,6 +27,7 @@ class CropEditor {
     this.img    = img;
     this.source = { width: options.width ?? img.naturalWidth, height: options.height ?? img.naturalHeight };
     this.orientation = options.orientation || null;
+    this.roundOpening = Boolean(options.roundOpening);
     this.targetRatio = targetRatio || (this.size.width / this.size.height);
     this.dpr    = dpr;
 
@@ -319,6 +320,27 @@ class CropEditor {
     this._schedDraw();
   }
 
+  resize(width, height, dpr = this.dpr) {
+    const pixelsWide = Math.round(width * dpr);
+    const pixelsHigh = Math.round(height * dpr);
+    if (!pixelsWide || !pixelsHigh ||
+        (this.canvas.width === pixelsWide && this.canvas.height === pixelsHigh && this.dpr === dpr)) return;
+
+    const crop = this.getCropData();
+    this.dpr = dpr;
+    this.canvas.width = pixelsWide;
+    this.canvas.height = pixelsHigh;
+    this.canvas.style.width = width + 'px';
+    this.canvas.style.height = height + 'px';
+    if (!this.lockRatio) this.targetRatio = crop.sw / crop.sh;
+    this._draggingFrame = false;
+    this._draggingHandle = null;
+    this._touchDragging = false;
+    this._lastTouchDist = 0;
+    this._setupFrame();
+    this.setFromCropRect(crop);
+  }
+
   destroy() {
     const c = this.canvas;
     Object.entries(this._handlers).forEach(([evt, fn]) => {
@@ -351,6 +373,7 @@ class CropEditor {
     const fY   = this.frameY * dpr;
     const fW   = this.frameW * dpr;
     const fH   = this.frameH * dpr;
+    const opening = this.roundOpening && InstantFrames.aperture(fX, fY, fW, fH);
 
     ctx.clearRect(0, 0, W, H);
 
@@ -366,7 +389,8 @@ class CropEditor {
     // ② 帧框内画亮照片
     ctx.save();
     ctx.beginPath();
-    ctx.rect(fX, fY, fW, fH);
+    if (opening) ctx.arc(opening.x, opening.y, opening.radius, 0, Math.PI * 2);
+    else ctx.rect(fX, fY, fW, fH);
     ctx.clip();
     PhotoOrientation.draw(ctx, this.img, this.source, this.orientation, null, pX, pY, pW, pH);
     ctx.restore();
@@ -374,18 +398,22 @@ class CropEditor {
     // ③ 帧框边线
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.lineWidth = dpr;
-    ctx.strokeRect(fX + 0.5, fY + 0.5, fW - 1, fH - 1);
+    if (opening) ctx.stroke();
+    else ctx.strokeRect(fX + 0.5, fY + 0.5, fW - 1, fH - 1);
 
     // ④ 三等分网格
     ctx.strokeStyle = 'rgba(255,255,255,0.25)';
     ctx.lineWidth = dpr * 0.75;
     ctx.setLineDash([]);
+    ctx.save();
+    if (opening) ctx.clip();
     for (let i = 1; i <= 2; i++) {
       const gx = fX + (fW / 3) * i;
       const gy = fY + (fH / 3) * i;
       ctx.beginPath(); ctx.moveTo(gx, fY); ctx.lineTo(gx, fY + fH); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(fX, gy); ctx.lineTo(fX + fW, gy); ctx.stroke();
     }
+    ctx.restore();
 
     // ⑤ 四角把手
     const hs = 14 * dpr;

@@ -6,8 +6,8 @@ const photo=(i,w=240,h=160)=>({name:`shot-${i}.svg`,mimeType:'image/svg+xml',buf
 async function open(page,count=7){
   await page.goto('/');await page.locator('#file-input').setInputFiles(Array.from({length:count},(_,i)=>photo(i,...(i%2?[160,240]:[320,180]))));
   await expect(page.locator('.strip-item img')).toHaveCount(count);
-  await page.getByRole('button',{name:'拼图',exact:true}).evaluate(el=>el.click());
-  await page.locator('.preset-card[data-id="cl-2h"]').evaluate(el=>el.click());
+  await page.getByRole('button',{name:'创建拼图',exact:true}).click();
+  await page.locator('[data-layout="cl-2h"]').click();
   await page.locator('.cf-photo').nth(0).click();await page.locator('.cf-photo').nth(1).click();await page.locator('#cf-start').click();
   await expect(page.locator('#collage-overlay')).toBeVisible();
   await expect.poll(()=>page.locator('#collage-canvas').evaluate(c=>c.width)).toBeGreaterThan(300);

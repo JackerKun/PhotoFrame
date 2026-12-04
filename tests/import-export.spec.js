@@ -8,7 +8,7 @@ function photo(name, width, height) {
   return { name: `${name}.svg`, mimeType: 'image/svg+xml', buffer: Buffer.from(svg) };
 }
 
-test('matches each imported photo and navigates the bottom filmstrip', async ({ page }) => {
+test('matches each imported photo and navigates the bottom filmstrip', async ({ page }, testInfo) => {
   await page.goto('/');
   await page.locator('#file-input').setInputFiles([
     photo('landscape', 900, 600), photo('portrait', 600, 800), photo('square', 700, 700),
@@ -17,6 +17,7 @@ test('matches each imported photo and navigates the bottom filmstrip', async ({ 
   await expect(page.locator('.preview-area #filmstrip .strip-item img')).toHaveCount(3);
   await expect(selected).toHaveAttribute('data-id', '135-h');
 
+  if (testInfo.project.name === 'mobile') await page.locator('#btn-mobile-filmstrip').tap();
   await page.getByRole('button', { name: '下一张照片' }).click();
   await expect(selected).toHaveAttribute('data-id', '645-v');
   await page.locator('.strip-item.active').press('ArrowRight');
@@ -26,7 +27,7 @@ test('matches each imported photo and navigates the bottom filmstrip', async ({ 
   await expect(page.locator('.strip-item.active')).toHaveAttribute('aria-label', 'portrait.svg');
 });
 
-test('caps combined imports at 72 and scrolls the selected thumbnail into view', async ({ page }) => {
+test('caps combined imports at 72 and scrolls the selected thumbnail into view', async ({ page }, testInfo) => {
   await page.goto('/');
   const input = page.locator('#file-input');
   const photos = Array.from({ length: 74 }, (_, index) => photo(`photo-${index + 1}`, 24, 16));
@@ -37,6 +38,7 @@ test('caps combined imports at 72 and scrolls the selected thumbnail into view',
   await expect(page.locator('#toast')).toContainText('最多支持 72 张');
   await input.setInputFiles(photo('extra', 24, 16));
   await expect(page.locator('.strip-item')).toHaveCount(72);
+  if (testInfo.project.name === 'mobile') await page.locator('#btn-mobile-filmstrip').tap();
   await page.locator('.strip-item').nth(70).click();
   await page.getByRole('button', { name: '下一张照片' }).click();
   const active = page.locator('.strip-item.active');

@@ -24,6 +24,10 @@ Real browser UI from version 1.0.0, with four generated landscapes and manually 
 | `result.jpg`           | Actual JPEG downloaded through the application's save action |
 | `result.webp`          | Compressed documentation preview of `result.jpg`             |
 | `capture-report.json`  | Version, asset counts, dimensions and export evidence        |
+| `instant-paper-samples.webp` | A single generated canal photo exported with a Polaroid frame, an instax Mini frame and a 135 film border |
+| `mobile-preset-tools.webp` | Current mobile preset strip and live title-size controls |
+| `mobile-minitool.webp` | Local preview of the Xiaohongshu package with the instax Mini preset |
+| `guide/` | Actual photo exports, mobile quick-start screenshots, and current desktop captures of the workspace, collage and creative tools |
 
 ## Reproduce
 
@@ -56,7 +60,7 @@ The two `creative-tools` captures use isolated Playwright contexts and generated
 npx playwright test tests/creative-tools.spec.js -g "studio forms" --project=desktop
 ```
 
-Convert `style-1280` and `recipes-390` to WebP for the two documentation assets. These captures are separate from `capture-report.json` and `screenshots.cjs`. The Chinese PDF is rebuilt with `scripts/build-user-guide.py` from the README user chapters.
+Convert `style-1280` and `recipes-390` to WebP for the two documentation assets. These captures are separate from `capture-report.json` and `screenshots.cjs`. The illustrated Chinese PDF uses local exports and screenshots and is built with `scripts/build-user-guide.py`.
 
 ## Collage studio captures
 

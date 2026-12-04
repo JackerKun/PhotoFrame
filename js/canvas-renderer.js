@@ -126,9 +126,19 @@ window.CanvasRenderer = (() => {
       date: ov.date || exif.date || '',
       ...extra,
     };
-    return tpl.replace(/\{([a-z]+)\}/g, (token, key) =>
-      Object.hasOwn(values, key) ? values[key] : token
-    ).trim();
+    // Split the template before substitution so separators inside values (e.g. 1/125) stay intact.
+    const parts = tpl.split(/(\s*[\/／|｜·•]\s*|\s+[-–—]\s+)/);
+    const rendered = [];
+    for (let i = 0; i < parts.length; i += 2) {
+      const source = parts[i];
+      const text = source.replace(/\{([a-z]+)\}/g, (token, key) =>
+        Object.hasOwn(values, key) ? values[key] : token
+      );
+      if (source.trim() && !text.trim()) continue;
+      if (rendered.length) rendered.push(parts[i - 1]);
+      rendered.push(text);
+    }
+    return rendered.join('').trim();
   }
 
   // ── 圆角矩形路径 ─────────────────────────────────────────────────────────
@@ -203,8 +213,8 @@ window.CanvasRenderer = (() => {
     const textScale = Math.max(.1, info.textScale ?? 1);
     if (!bBottom || bBottom < 8) return;
 
-    const titleText    = resolveTemplate(info.titleTemplate    || '', job);
-    const subtitleText = resolveTemplate(info.subtitleTemplate || '', job);
+    const titleText = typeof info.titleText === 'string' ? info.titleText.trim() : resolveTemplate(info.titleTemplate, job);
+    const subtitleText = typeof info.subtitleText === 'string' ? info.subtitleText.trim() : resolveTemplate(info.subtitleTemplate, job);
 
     // 额外自定义行
     const extras = [];
@@ -502,6 +512,7 @@ window.CanvasRenderer = (() => {
     const { canvasW, canvasH, bTop, bBottom, bLeft, photoW, photoH, shorter, crop } = layout;
     const b = effectiveBorder(preset, job);
     const radius = Math.round(shorter * (b.radius ?? 0));
+    const opening = b.instant?.opening === 'round' && InstantFrames.aperture(bLeft, bTop, photoW, photoH);
     const canvas = document.createElement('canvas');
     canvas.width = canvasW;
     canvas.height = canvasH;
@@ -521,8 +532,18 @@ window.CanvasRenderer = (() => {
       FilmFrame.draw(ctx, layout, film, label => resolveTemplate(label, job, values), paintCanvasBackground);
     } else {
       paintCanvasBackground(ctx, canvasW, canvasH, b);
+      if (b.instant && (!b.backgroundMode || b.backgroundMode === 'instant')) InstantFrames.paint(ctx, canvasW, canvasH, b, opening);
     }
 
+    const photoPath = (inset = 0) => {
+      if (opening) {
+        ctx.beginPath();
+        ctx.arc(opening.x, opening.y, Math.max(0, opening.radius - inset), 0, 2 * Math.PI);
+      } else {
+        roundRect(ctx, bLeft + inset, bTop + inset, Math.max(0, photoW - inset * 2),
+          Math.max(0, photoH - inset * 2), Math.max(0, radius - inset));
+      }
+    };
     const shadowOpacity = Math.max(0, Math.min(1, b.photoShadowOpacity || 0));
     if (shadowOpacity > 0) {
       ctx.save();
@@ -530,27 +551,27 @@ window.CanvasRenderer = (() => {
       ctx.shadowBlur = Math.max(0, (b.photoShadowBlur ?? .025) * shorter);
       ctx.shadowOffsetX = (b.photoShadowX || 0) * shorter;
       ctx.shadowOffsetY = (b.photoShadowY ?? .012) * shorter;
-      ctx.fillStyle = '#fff'; roundRect(ctx, bLeft, bTop, photoW, photoH, radius); ctx.fill(); ctx.restore();
+      ctx.fillStyle = '#fff'; photoPath(); ctx.fill(); ctx.restore();
     }
 
     // ── 照片绘制（含圆角 + 裁切）──────────────────────────────────────────
-    if (radius > 0) {
+    if (radius > 0 || opening) {
       ctx.save();
-      roundRect(ctx, bLeft, bTop, photoW, photoH, radius);
+      photoPath();
       ctx.clip();
     }
 
     PhotoOrientation.draw(ctx, image, source, job.orientation, crop, bLeft, bTop, photoW, photoH);
 
-    if (radius > 0) ctx.restore();
+    if (radius > 0 || opening) ctx.restore();
 
     const strokeWidth = Math.max(0, (b.photoStrokeWidth || 0) * shorter);
     if (strokeWidth > 0 && b.photoStrokeStyle !== 'none') {
       ctx.save(); ctx.strokeStyle = b.photoStrokeColor || '#FFFFFF'; ctx.lineWidth = strokeWidth;
-      roundRect(ctx, bLeft + strokeWidth / 2, bTop + strokeWidth / 2, photoW - strokeWidth, photoH - strokeWidth, Math.max(0, radius - strokeWidth / 2)); ctx.stroke();
+      photoPath(strokeWidth / 2); ctx.stroke();
       if (b.photoStrokeStyle === 'double' && strokeWidth > 2) {
         ctx.lineWidth = Math.max(1, strokeWidth * .28); const inset = strokeWidth * 1.35;
-        roundRect(ctx, bLeft + inset, bTop + inset, photoW - inset * 2, photoH - inset * 2, Math.max(0, radius - inset)); ctx.stroke();
+        photoPath(inset); ctx.stroke();
       }
       ctx.restore();
     }

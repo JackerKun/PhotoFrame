@@ -319,15 +319,26 @@ window.CollageStudio = (() => {
   }
   function setup(adapter){
     app=adapter;state=app.state;
-    $('btn-collage-cancel').textContent='返回编辑';
+    const action = (id, label, icon, desktopLabel = label) =>
+      `<button id="${id}" type="button" aria-label="${label}" title="${label}"><svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-${icon}"/></svg><span class="mobile-action-label">${desktopLabel}</span></button>`;
     const toolbar=document.createElement('div');toolbar.className='cs-toolbar';toolbar.innerHTML=`
-      <div class="cs-tool-group"><button id="cs-undo" type="button">撤销</button><button id="cs-redo" type="button">重做</button></div>
+      <div class="cs-tool-group">${action('cs-undo', '撤销', 'undo')}${action('cs-redo', '重做', 'redo')}</div>
       <label>操作<select id="cs-edit-mode"><option value="compose">构图 / 分隔线</option><option value="swap">交换照片</option></select></label>
       <span id="cs-selection"></span><span id="cs-status" role="status" aria-live="polite"></span><button id="cs-stop" type="button" hidden>停止</button>`;
     $('collage-overlay').insertBefore(toolbar,document.querySelector('.collage-body'));
     const nav=document.createElement('nav');nav.className='cs-panel-nav';nav.setAttribute('aria-label','拼图编辑面板');
     const body=document.querySelector('.collage-body');
-    [['画布','.collage-preview-panel'],['照片','.collage-slots-panel'],['排版与样式','.collage-inspector']].forEach(([label,selector])=>{const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=()=>{const panel=body.querySelector(selector);body.scrollTo({left:body.scrollLeft+panel.getBoundingClientRect().left-body.getBoundingClientRect().left,behavior:'smooth'});};nav.append(button);});
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    for (const [label, selector] of [['画布', '.collage-preview-panel'], ['照片', '.collage-slots-panel'], ['排版与样式', '.collage-inspector']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.addEventListener('click', () => {
+        const left = body.querySelector(selector).getBoundingClientRect().left - body.getBoundingClientRect().left;
+        body.scrollTo({ left: body.scrollLeft + left, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+      });
+      nav.append(button);
+    }
     $('collage-overlay').insertBefore(nav,body);
     const library=document.createElement('details');library.className='cs-library-card';library.open=true;library.innerHTML=`<summary>参与排版的照片 <small id="cs-photo-count"></small></summary><div class="cs-tool-group"><button id="cs-upload" type="button">添加照片</button><input id="cs-upload-files" type="file" accept="image/*,.heic,.heif,.tif,.tiff" multiple hidden><button id="cs-all" type="button">全选</button><button id="cs-none" type="button">清空选择</button></div><div id="cs-library"></div>`;
     $('collage-slots-panel').insertBefore(library,$('collage-slot-list'));
@@ -362,9 +373,16 @@ window.CollageStudio = (() => {
       </details>`;
     inspector.insertBefore(controls,inspector.children[1]);
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.id='cs-handles';svg.setAttribute('aria-hidden','true');$('collage-preview-wrapper').append(svg);
-    const pages=document.createElement('div');pages.className='cs-page-bar';pages.innerHTML=`<div class="cs-page-actions"><button id="cs-page-add" type="button">＋ 页面</button><button id="cs-page-copy" type="button">复制页</button><button id="cs-page-delete" type="button">删除页</button><button id="cs-page-prev" type="button" aria-label="页面前移">←</button><button id="cs-page-next" type="button" aria-label="页面后移">→</button></div><div id="cs-pages" aria-label="作品页面"></div>`;
+    const pages = document.createElement('div');
+    pages.className = 'cs-page-bar';
+    pages.innerHTML = `<div class="cs-page-actions">
+      ${action('cs-page-add', '添加页面', 'page-add', '＋ 页面')}
+      ${action('cs-page-copy', '复制页', 'page-copy')}
+      ${action('cs-page-delete', '删除页', 'trash')}
+      ${action('cs-page-prev', '页面前移', 'prev', '←')}
+      ${action('cs-page-next', '页面后移', 'next', '→')}
+    </div><div id="cs-pages" aria-label="作品页面"></div>`;
     $('collage-overlay').insertBefore(pages,document.querySelector('.collage-hint'));
-    document.querySelector('.collage-hint').textContent='拖动照片调整构图 · 拖动虚线调整格子 · 滚轮 / 双指缩放 · 双击换图 · 页面自动保存';
     const on=(id,fn)=>$(id).onclick=fn;
     on('cs-undo',()=>undo());on('cs-redo',()=>undo(true));on('cs-stop',()=>{abort=true;});
     on('cs-all',()=>{picked=new Set(state.jobs.map(j=>j.id));renderLibrary();});on('cs-none',()=>{picked.clear();renderLibrary();});

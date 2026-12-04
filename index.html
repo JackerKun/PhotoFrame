@@ -19,6 +19,28 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+<svg class="icon-definitions" aria-hidden="true" width="0" height="0" focusable="false">
+  <symbol id="icon-photos" viewBox="0 0 24 24"><rect x="5" y="4" width="15" height="14" rx="2"/><path d="m6 15 4-4 3 3 2-2 5 5M2 8v11a2 2 0 0 0 2 2h12"/><circle cx="16" cy="8" r="1"/></symbol>
+  <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+  <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M4 6h3m4 0h9M4 12h9m4 0h3M4 18h4m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
+  <symbol id="icon-edit-text" viewBox="0 0 24 24"><path d="m14 6 4 4M4 20l4-1 11-11a2.8 2.8 0 0 0-4-4L4 15l-1 5h1Z"/></symbol>
+  <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="icon-back" viewBox="0 0 24 24"><path d="m10 6-6 6 6 6m-6-6h16"/></symbol>
+  <symbol id="icon-center" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></symbol>
+  <symbol id="icon-rotate-left" viewBox="0 0 24 24"><path d="M9 3 4 8l5 5M4 8h9a6 6 0 1 1 0 12"/></symbol>
+  <symbol id="icon-rotate-right" viewBox="0 0 24 24"><path d="m15 3 5 5-5 5m5-5h-9a6 6 0 1 0 0 12"/></symbol>
+  <symbol id="icon-flip-horizontal" viewBox="0 0 24 24"><path d="M12 3v18M4 18V6l5 12H4Zm16 0V6l-5 12h5Z"/></symbol>
+  <symbol id="icon-flip-vertical" viewBox="0 0 24 24"><path d="M3 12h18M6 4h12L6 9V4Zm0 16h12L6 15v5Z"/></symbol>
+  <symbol id="icon-undo" viewBox="0 0 24 24"><path d="m9 6-5 5 5 5m-5-5h9a6 6 0 0 1 6 6v2"/></symbol>
+  <symbol id="icon-redo" viewBox="0 0 24 24"><path d="m15 6 5 5-5 5m5-5h-9a6 6 0 0 0-6 6v2"/></symbol>
+  <symbol id="icon-page-add" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 12h6m-3-3v6"/></symbol>
+  <symbol id="icon-page-copy" viewBox="0 0 24 24"><rect x="8" y="7" width="12" height="14" rx="2"/><path d="M16 3H6a2 2 0 0 0-2 2v12"/></symbol>
+  <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 6h16m-11 0V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7"/></symbol>
+  <symbol id="icon-prev" viewBox="0 0 24 24"><path d="m12 7-5 5 5 5m-5-5h12"/></symbol>
+  <symbol id="icon-next" viewBox="0 0 24 24"><path d="m12 7 5 5-5 5m5-5H5"/></symbol>
+  <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></symbol>
+</svg>
 <div id="app">
 
   <!-- ── 顶部导航 ──────────────────────────────────────────────────────── -->
@@ -34,6 +56,10 @@
 
     <div class="topbar-center">
       <span id="photo-count"></span>
+      <button id="btn-mobile-filmstrip" type="button" aria-label="照片列表" aria-controls="filmstrip-bar" aria-expanded="false" title="照片列表" hidden>
+        <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-photos"/></svg>
+        <span id="mobile-photo-count" aria-hidden="true"></span>
+      </button>
     </div>
 
     <div class="topbar-actions">
@@ -86,6 +112,19 @@
         </div>
       </div>
 
+      <div class="mobile-sheet-header">
+        <h2 id="mobile-sheet-title">预设</h2>
+        <div class="mobile-sheet-actions">
+          <button id="btn-mobile-preset-tools" type="button" aria-label="搜索与管理" aria-controls="tab-presets" aria-expanded="false" title="搜索与管理" hidden>
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-search"/></svg>
+          </button>
+          <button id="btn-mobile-export-single" type="button" hidden disabled>保存当前照片</button>
+          <button id="btn-close-mobile-panel" type="button" aria-label="完成编辑，关闭面板" title="完成">
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-check"/></svg>
+          </button>
+        </div>
+      </div>
+
       <!-- Tab 导航 -->
       <div class="panel-tabs" role="tablist" aria-label="编辑工具">
         <button class="panel-tab active" data-tab="presets" role="tab" aria-selected="true" aria-controls="tab-presets">预设</button>
@@ -101,7 +140,8 @@
           <input id="preset-search" type="search" placeholder="搜索预设、画幅或胶卷" aria-label="搜索预设、画幅或胶卷">
           <kbd>/</kbd>
         </div>
-        <div id="category-filter" class="category-filter"></div>
+        <div id="category-filter" class="category-filter" role="group" aria-label="预设分类"></div>
+        <div id="instant-format-filter" class="category-filter" role="group" aria-label="相纸规格" hidden></div>
         <div id="preset-grid" class="preset-grid"></div>
         <section id="film-frame-panel" aria-label="胶片边框" hidden>
           <fieldset id="film-frame-editor" hidden>
@@ -177,51 +217,70 @@
 
       <!-- ── Tab: 信息 ────────────────────────────────────────────────── -->
       <div class="tab-content" id="tab-info" hidden>
-        <div class="form-group">
-          <label>地点</label>
-          <input type="text" id="input-location" placeholder="如：北京·凤凰岭">
-        </div>
-        <div class="form-group">
-          <label>相机型号</label>
-          <input type="text" id="input-camera" placeholder="自动读取 EXIF，可手动覆盖">
-          <span class="exif-badge" id="exif-camera-badge" style="display:none">EXIF 已读取</span>
-        </div>
-        <div class="form-group">
-          <label>胶卷 / 镜头</label>
-          <input type="text" id="input-film" placeholder="如：Kodak Gold 200">
-        </div>
-        <div class="form-group">
-          <label>日期</label>
-          <input type="text" id="input-date" placeholder="自动读取 EXIF">
-        </div>
-
-        <div class="section-title">主标题模板</div>
-        <div class="form-group">
-          <input type="text" id="input-title-tpl" placeholder="{location}">
-          <div class="tpl-vars">
-            <button class="tpl-var" data-var="{location}">{location}</button>
-            <button class="tpl-var" data-var="{date}">{date}</button>
-            <button class="tpl-var" data-var="{camera}">{camera}</button>
+        <button type="button" class="btn btn-primary" id="btn-info-upload">选择照片</button>
+        <div id="info-caption-fields" class="info-caption-fields" hidden>
+          <div class="info-caption-row">
+            <label for="input-title">主标题</label>
+            <input type="text" id="input-title" placeholder="填写主标题" enterkeyhint="done">
+          </div>
+          <div class="info-caption-row">
+            <label for="input-subtitle">副标题</label>
+            <input type="text" id="input-subtitle" placeholder="填写副标题" enterkeyhint="done">
           </div>
         </div>
-
-        <div class="section-title">副标题模板</div>
-        <div class="form-group">
-          <input type="text" id="input-subtitle-tpl" placeholder="{camera} / {film}">
-          <div class="tpl-vars">
-            <button class="tpl-var" data-var="{camera}">{camera}</button>
-            <button class="tpl-var" data-var="{film}">{film}</button>
-            <button class="tpl-var" data-var="{iso}">{iso}</button>
-            <button class="tpl-var" data-var="{aperture}">{aperture}</button>
-            <button class="tpl-var" data-var="{shutter}">{shutter}</button>
-            <button class="tpl-var" data-var="{lens}">{lens}</button>
+        <details id="info-automatic" class="control-group" hidden>
+          <summary>照片资料与模板</summary>
+          <div class="control-group-body">
+            <div class="form-group">
+              <label for="input-location">地点</label>
+              <input type="text" id="input-location" placeholder="如：北京·凤凰岭">
+            </div>
+            <div class="form-group">
+              <label for="input-camera">相机型号</label>
+              <input type="text" id="input-camera" placeholder="自动读取 EXIF，可手动覆盖">
+              <span class="exif-badge" id="exif-camera-badge" style="display:none">EXIF 已读取</span>
+            </div>
+            <div class="form-group">
+              <label for="input-film">胶卷 / 镜头</label>
+              <input type="text" id="input-film" placeholder="如：Kodak Gold 200">
+            </div>
+            <div class="form-group">
+              <label for="input-date">日期</label>
+              <input type="text" id="input-date" placeholder="自动读取 EXIF">
+            </div>
+            <div class="form-group">
+              <div class="info-template-heading">
+                <label for="input-title-tpl">主标题模板</label>
+                <button type="button" data-use-caption-template="title" aria-label="主标题使用模板" hidden>使用模板</button>
+              </div>
+              <input type="text" id="input-title-tpl" placeholder="{location}">
+              <div class="tpl-vars">
+                <button class="tpl-var" data-var="{location}">{location}</button>
+                <button class="tpl-var" data-var="{date}">{date}</button>
+                <button class="tpl-var" data-var="{camera}">{camera}</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <div class="info-template-heading">
+                <label for="input-subtitle-tpl">副标题模板</label>
+                <button type="button" data-use-caption-template="subtitle" aria-label="副标题使用模板" hidden>使用模板</button>
+              </div>
+              <input type="text" id="input-subtitle-tpl" placeholder="{camera} / {film}">
+              <div class="tpl-vars">
+                <button class="tpl-var" data-var="{camera}">{camera}</button>
+                <button class="tpl-var" data-var="{film}">{film}</button>
+                <button class="tpl-var" data-var="{iso}">{iso}</button>
+                <button class="tpl-var" data-var="{aperture}">{aperture}</button>
+                <button class="tpl-var" data-var="{shutter}">{shutter}</button>
+                <button class="tpl-var" data-var="{lens}">{lens}</button>
+              </div>
+            </div>
+            <div id="exif-display" class="exif-display" hidden>
+              <label>EXIF 读取结果</label>
+              <div id="exif-content"></div>
+            </div>
           </div>
-        </div>
-
-        <div id="exif-display" class="exif-display" hidden>
-          <label>EXIF 读取结果</label>
-          <div id="exif-content"></div>
-        </div>
+        </details>
       </div>
 
       <!-- ── Tab: 边框 & 字体 ──────────────────────────────────────────── -->
@@ -247,6 +306,7 @@
         <div class="form-group">
           <label for="background-mode">背景类型</label>
           <select id="background-mode">
+            <option value="instant" hidden>相纸原纹</option>
             <option value="solid">纯色</option>
             <option value="linear">线性渐变</option>
             <option value="radial">径向渐变</option>
@@ -361,11 +421,21 @@
             <div class="range-row"><input type="range" id="font-scale" min="0.25" max="3" step="0.01" value="1"><span id="font-scale-label" class="range-value">100%</span></div>
           </div>
           <div class="transform-actions">
-            <button type="button" data-text-transform="rotate-left" title="左旋 90°">↺ 90°</button>
-            <button type="button" data-text-transform="rotate-right" title="右旋 90°">↻ 90°</button>
-            <button type="button" data-text-transform="flip-x" title="水平翻转">↔ 翻转</button>
-            <button type="button" data-text-transform="flip-y" title="垂直翻转">↕ 翻转</button>
-            <button type="button" data-text-transform="reset">重置变换</button>
+            <button type="button" data-text-transform="rotate-left" aria-label="左旋文字 90°" title="左旋 90°">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-rotate-left"/></svg><span class="mobile-action-label">↺ 90°</span>
+            </button>
+            <button type="button" data-text-transform="rotate-right" aria-label="右旋文字 90°" title="右旋 90°">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-rotate-right"/></svg><span class="mobile-action-label">↻ 90°</span>
+            </button>
+            <button type="button" data-text-transform="flip-x" aria-label="水平翻转文字" title="水平翻转">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-flip-horizontal"/></svg><span class="mobile-action-label">↔ 翻转</span>
+            </button>
+            <button type="button" data-text-transform="flip-y" aria-label="垂直翻转文字" title="垂直翻转">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-flip-vertical"/></svg><span class="mobile-action-label">↕ 翻转</span>
+            </button>
+            <button type="button" data-text-transform="reset" aria-label="重置变换" title="重置变换">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-undo"/></svg><span class="mobile-action-label">重置变换</span>
+            </button>
           </div>
         </div>
         <div class="form-group">
@@ -705,7 +775,7 @@
           <span>本机存储</span><strong id="storage-usage">正在计算…</strong>
         </div>
         <div class="privacy-note">导出的图片会重新编码为 sRGB，并默认移除原始 EXIF 与 GPS 信息。</div>
-        <div class="form-group" style="margin-top:8px">
+        <div class="form-group output-save-action" style="margin-top:8px">
           <button id="btn-export-single2" class="btn btn-primary" style="width:100%;justify-content:center">
             保存当前照片
           </button>
@@ -808,13 +878,52 @@
         <button type="button" class="filmstrip-nav" id="filmstrip-prev" aria-label="上一张照片" title="上一张照片（←）">‹</button>
         <div id="filmstrip" role="listbox" aria-label="照片胶片条" aria-multiselectable="true"></div>
         <button type="button" class="filmstrip-nav" id="filmstrip-next" aria-label="下一张照片" title="下一张照片（→）">›</button>
+        <button type="button" id="btn-filmstrip-upload" aria-label="继续添加照片" title="继续添加照片">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
       </div>
+
+      <section id="mobile-live-adjustment" class="mobile-live-adjustment" aria-label="画布快捷调整" hidden>
+        <div class="mobile-live-header">
+          <div class="mobile-live-options" role="group" aria-label="边框方向" data-live-group="border">
+            <button type="button" data-live-source="border-top" aria-label="上边框" aria-pressed="false">上</button>
+            <button type="button" data-live-source="border-bottom" aria-label="下边框" aria-pressed="true">下</button>
+            <button type="button" data-live-source="border-left" aria-label="左边框" aria-pressed="false">左</button>
+            <button type="button" data-live-source="border-right" aria-label="右边框" aria-pressed="false">右</button>
+          </div>
+          <div class="mobile-live-options" role="group" aria-label="字号调整范围" data-live-group="text" hidden>
+            <button type="button" data-live-source="font-title-size" data-caption-input="input-title" aria-label="主标题字号" aria-pressed="true">主标题</button>
+            <button type="button" data-live-source="font-sub-size" data-caption-input="input-subtitle" aria-label="副标题字号" aria-pressed="false">副标题</button>
+            <button type="button" data-live-source="font-scale" aria-label="整体文字缩放" aria-pressed="false">整体</button>
+          </div>
+          <button type="button" id="btn-mobile-undo" class="mobile-live-history" aria-label="撤销" title="撤销" disabled>
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-undo"/></svg>
+          </button>
+          <button type="button" id="btn-mobile-redo" class="mobile-live-history" aria-label="重做" title="重做" disabled>
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-redo"/></svg>
+          </button>
+          <button type="button" id="btn-mobile-edit-caption" aria-label="编辑主标题" title="编辑主标题" hidden>
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-edit-text"/></svg>
+          </button>
+          <button type="button" id="btn-mobile-live-more" aria-label="更多设置" title="更多设置">
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-settings"/></svg>
+          </button>
+          <button type="button" id="btn-mobile-live-done" aria-label="完成快捷调整" title="完成">
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-check"/></svg>
+          </button>
+        </div>
+        <div class="mobile-live-range">
+          <input type="range" id="mobile-live-range" aria-label="下边框">
+          <output id="mobile-live-value" for="mobile-live-range" aria-live="off"></output>
+        </div>
+      </section>
 
       <!-- 底部工具栏 -->
       <div class="preview-toolbar">
         <div class="zoom-controls" aria-label="画布缩放">
           <button class="zoom-btn" id="btn-zoom-out" title="缩小" aria-label="缩小">−</button>
           <span id="zoom-label">适应</span>
+          <button class="zoom-btn" id="btn-mobile-zoom-fit" title="适应画布" aria-label="适应画布">适应</button>
           <button class="zoom-btn" id="btn-zoom-in" title="放大" aria-label="放大">+</button>
           <button class="btn-fit preview-tool-icon" id="btn-zoom-fit" title="适应画布" aria-label="适应画布">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3m13 5h3a2 2 0 0 0 2-2v-3"/></svg>
@@ -836,6 +945,7 @@
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>
           </svg>
+          <svg class="mobile-text-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 12 5l7 14M8 14h8"/></svg>
           <span class="tool-label">文字工具</span>
         </button>
         <button id="btn-border-resize" class="btn-border-resize preview-tool-icon" hidden title="拖拽角点调整边框大小" aria-label="调整边框">
@@ -881,22 +991,37 @@
         <div class="crop-header">
           <span id="crop-title" class="crop-title"></span>
           <div class="crop-header-actions">
-            <button id="btn-crop-cancel" class="btn btn-secondary btn-sm">取消</button>
-            <button id="btn-crop-reset"  class="btn btn-secondary btn-sm">重置居中</button>
-            <button id="btn-crop-done"   class="btn btn-primary   btn-sm">完成构图</button>
+            <button id="btn-crop-cancel" class="btn btn-secondary btn-sm" type="button" aria-label="取消" title="取消">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-close"/></svg><span class="mobile-action-label">取消</span>
+            </button>
+            <button id="btn-crop-reset" class="btn btn-secondary btn-sm" type="button" aria-label="重置居中" title="重置居中">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-center"/></svg><span class="mobile-action-label">重置居中</span>
+            </button>
+            <button id="btn-crop-done" class="btn btn-primary btn-sm" type="button" aria-label="完成构图" title="完成构图">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-check"/></svg><span class="mobile-action-label">完成构图</span>
+            </button>
           </div>
         </div>
         <div id="crop-transform-tools" class="crop-transform-tools" role="group" aria-label="旋转与翻转">
-          <button type="button" class="btn btn-secondary btn-sm" data-photo-transform="left">左转 90°</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-photo-transform="right">右转 90°</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-photo-transform="horizontal">水平翻转</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-photo-transform="vertical">垂直翻转</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-photo-transform="left" aria-label="左转 90°" title="左转 90°">
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-rotate-left"/></svg><span class="mobile-action-label">左转 90°</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" data-photo-transform="right" aria-label="右转 90°" title="右转 90°">
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-rotate-right"/></svg><span class="mobile-action-label">右转 90°</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" data-photo-transform="horizontal" aria-label="水平翻转" title="水平翻转">
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-flip-horizontal"/></svg><span class="mobile-action-label">水平翻转</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" data-photo-transform="vertical" aria-label="垂直翻转" title="垂直翻转">
+            <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-flip-vertical"/></svg><span class="mobile-action-label">垂直翻转</span>
+          </button>
         </div>
         <div id="crop-overlay-inner" class="crop-inner">
           <canvas id="crop-canvas"></canvas>
         </div>
         <div class="crop-hint">
-          拖拽平移  ·  滚轮 / 捏合缩放  ·  方向键微调
+          <span class="mobile-action-label">拖拽平移  ·  滚轮 / 捏合缩放  ·  方向键微调</span>
+          <span class="crop-touch-hint">拖动平移 · 双指缩放</span>
         </div>
       </div>
 
@@ -909,8 +1034,12 @@
             <input type="text" id="collage-subtitle-input" class="collage-text-input" placeholder="副标题（可选）">
           </div>
           <div class="collage-header-actions">
-            <button id="btn-collage-cancel" class="btn btn-secondary btn-sm">取消</button>
-            <button id="btn-collage-export" class="btn btn-primary   btn-sm">导出拼图</button>
+            <button id="btn-collage-cancel" class="btn btn-secondary btn-sm" type="button" aria-label="返回编辑" title="返回编辑">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-back"/></svg><span class="mobile-action-label">返回编辑</span>
+            </button>
+            <button id="btn-collage-export" class="btn btn-primary btn-sm" type="button" aria-label="导出拼图" title="导出拼图">
+              <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-download"/></svg><span class="mobile-action-label">导出拼图</span>
+            </button>
           </div>
         </div>
         <div class="collage-body">
@@ -926,7 +1055,9 @@
           <aside class="collage-inspector" aria-label="拼图样式设置">
             <div class="collage-inspector-header">
               <div><strong>版式设计</strong><small>画布、对齐与视觉样式</small></div>
-              <button id="btn-collage-reset-style" type="button">重置</button>
+              <button id="btn-collage-reset-style" type="button" aria-label="重置拼图样式" title="重置拼图样式">
+                <svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-undo"/></svg><span class="mobile-action-label">重置</span>
+              </button>
             </div>
 
             <section class="collage-control-card">
@@ -974,7 +1105,10 @@
             </section>
           </aside>
         </div>
-        <div class="collage-hint">点击格子分配照片 · 可为每格单独调整裁切 · 手机端左右滑动切换面板</div>
+        <div class="collage-hint">
+          <span class="collage-desktop-hint">拖动照片调整构图 · 拖动虚线调整格子 · 滚轮 / 双指缩放 · 双击换图 · 页面自动保存</span>
+          <span class="collage-mobile-hint">拖动构图 · 双指缩放 · 双击换图</span>
+        </div>
       </div>
 
     </main>
@@ -1109,6 +1243,7 @@
 </div><!-- /#app -->
 
 <!-- JS 模块（顺序加载） -->
+<script src="js/instant-frames.js"></script>
 <script src="js/presets.js"></script>
 <script src="js/film-stocks.js"></script>
 <script src="js/film-frame.js"></script>

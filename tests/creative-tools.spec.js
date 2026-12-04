@@ -23,7 +23,7 @@ async function dimensions(page, bytes) {
   return page.evaluate(async data => { const bitmap=await createImageBitmap(new Blob([new Uint8Array(data)])); return [bitmap.width,bitmap.height]; },Array.from(bytes));
 }
 
-test('photo palette, signature styles and pick markers apply to the selected scope and survive reload', async ({page}) => {
+test('photo palette, signature styles and pick markers apply to the selected scope and survive reload', async ({page}, testInfo) => {
   await start(page);
   await page.locator('#palette-extract').click(); await done(page);
   await expect(page.locator('#palette-swatches button')).toHaveCount(1);
@@ -38,6 +38,7 @@ test('photo palette, signature styles and pick markers apply to the selected sco
   await page.locator('#pick-filter').selectOption('keep');
   await expect(page.locator('#pick-grid > div')).toHaveCount(1);
   await page.locator('#creative-close').click();
+  if (testInfo.project.name === 'mobile') await page.locator('#btn-mobile-filmstrip').tap();
   await expect(page.locator('.strip-item:visible')).toHaveCount(1);
   // Wait for the actual IndexedDB save, not just the DOM update.
   await expect.poll(() => page.evaluate(async () => (await SessionStore.restoreSession()).jobs.filter(job => job.pick).length)).toBe(2);

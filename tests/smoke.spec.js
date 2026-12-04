@@ -243,12 +243,14 @@ test('mobile controls open as a bottom sheet', async ({ page }, testInfo) => {
 
 test('mobile preview toolbar uses compact icon controls', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile');
+  await page.setViewportSize({ width: 320, height: 568 });
   await page.locator('#file-input').setInputFiles({ name: 'mobile-toolbar.svg', mimeType: 'image/svg+xml', buffer: svg });
   await expect(page.locator('#btn-text-pos')).toBeVisible();
   await expect(page.locator('#btn-border-resize')).toBeVisible();
 
   const metrics = await page.locator('.preview-toolbar').evaluate(toolbar => ({
     height: toolbar.getBoundingClientRect().height,
+    fits: toolbar.scrollWidth <= toolbar.clientWidth + 1,
     labels: [...toolbar.querySelectorAll('.tool-label')].map(label => getComputedStyle(label).display),
     buttons: [...toolbar.querySelectorAll('.preview-tool-icon')]
       .filter(button => !button.hidden)
@@ -258,7 +260,8 @@ test('mobile preview toolbar uses compact icon controls', async ({ page }, testI
       }),
   }));
 
-  expect(metrics.height).toBeLessThanOrEqual(58);
+  expect(metrics.height).toBeLessThanOrEqual(40);
+  expect(metrics.fits).toBeTruthy();
   expect(metrics.labels.every(display => display === 'none')).toBeTruthy();
   expect(metrics.buttons.every(button => button.width <= 42 && button.height <= 42)).toBeTruthy();
   await page.screenshot({ path: '/tmp/photoframe-mobile-toolbar.png', fullPage: true });
@@ -374,7 +377,9 @@ test('syncs the first photo style to following photos without replacing unique c
   await expect(page.locator('#sync-count-badge')).toHaveText('2');
   await page.locator('.strip-item').nth(1).click();
   await page.locator('.panel-tab[data-tab="info"]').click();
+  await page.locator('#info-automatic > summary').click();
   await page.locator('#input-location').fill('上海·外滩');
+  await page.locator('#input-title').fill('桥上看水');
   await page.locator('.strip-item').first().click();
   await page.locator('.panel-tab[data-tab="border"]').click();
   await page.locator('#background-mode').selectOption('linear');
@@ -397,6 +402,7 @@ test('syncs the first photo style to following photos without replacing unique c
   await expect(page.locator('#background-color-2')).toHaveValue('#315c8c');
   await expect(page.locator('#font-scale')).toHaveValue('1.45');
   await expect(page.locator('#input-location')).toHaveValue('上海·外滩');
+  await expect(page.locator('#input-title')).toHaveValue('桥上看水');
   await page.locator('#btn-undo').click();
   await page.locator('.strip-item').nth(1).click();
   await expect(page.locator('#background-mode')).toHaveValue('solid');
@@ -458,6 +464,7 @@ test('measures the full text selection and keeps hand panning available', async 
   test.skip(testInfo.project.name !== 'desktop');
   await page.locator('#file-input').setInputFiles({ name: 'text-pan.svg', mimeType: 'image/svg+xml', buffer: svg });
   await page.locator('.panel-tab[data-tab="info"]').click();
+  await page.locator('#info-automatic > summary').click();
   await page.locator('#input-title-tpl').fill('{location}');
   await page.locator('#input-subtitle-tpl').fill('');
   await page.locator('#input-location').fill('A');
@@ -553,10 +560,22 @@ test('mobile collage workbench uses swipeable full-width panels', async ({ page 
   await expect(page.locator('#collage-overlay')).toBeVisible();
   const panelMetrics = await page.locator('.collage-body').evaluate(body => {
     const preview = body.querySelector('.collage-preview-panel').getBoundingClientRect();
-    return { clientWidth: body.clientWidth, scrollWidth: body.scrollWidth, previewWidth: preview.width };
+    const overlay = body.closest('.collage-overlay');
+    return {
+      clientWidth: body.clientWidth,
+      scrollWidth: body.scrollWidth,
+      previewWidth: preview.width,
+      toolbarHeight: overlay.querySelector('.cs-toolbar').getBoundingClientRect().height,
+      pageBarHeight: overlay.querySelector('.cs-page-bar').getBoundingClientRect().height,
+      overlayBottom: overlay.getBoundingClientRect().bottom,
+    };
   });
   expect(panelMetrics.scrollWidth).toBeGreaterThan(panelMetrics.clientWidth * 2);
   expect(panelMetrics.previewWidth).toBeGreaterThanOrEqual(panelMetrics.clientWidth - 2);
+  expect(panelMetrics.toolbarHeight).toBeLessThanOrEqual(42);
+  expect(panelMetrics.pageBarHeight).toBeLessThanOrEqual(57);
+  expect(panelMetrics.overlayBottom).toBe(page.viewportSize().height);
+  await expect(page.locator('.mobile-nav')).toBeHidden();
   await page.locator('.collage-body').evaluate(body => { body.scrollLeft = body.scrollWidth; });
   await expect(page.locator('.collage-inspector')).toBeInViewport();
 });

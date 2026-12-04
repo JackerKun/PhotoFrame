@@ -7,6 +7,9 @@
   // 文字位置拖拽范围（相对画布宽度的比例）
   const TEXT_POS_MAX = 0.35;
   const MAX_PHOTOS = 72;
+  const SINGLE_EXPORT_TEXT_BUTTONS = ['btn-export-single2', 'btn-mobile-export-single'];
+  const CAPTIONS = ['title', 'subtitle'];
+  const CAPTION_TEXT_FIELDS = CAPTIONS.map(name => name + 'Text');
 
   // ══════════════════════════════════════════════════════════════════════════
   // 状态
@@ -19,6 +22,7 @@
     zoom: 'fit',
     activeTab: 'presets',
     activeCategory: 'all',
+    instantFormat: '',
     isRendering: false,
     isBatchExporting: false,
     exportLongEdge: 0,
@@ -57,6 +61,7 @@
 
   let previewDebounce = null;
   let _rafPreview = null;  // 拖拽用 RAF 节流
+  let _previewQueued = false;
   let _borderRenderInFlight = false;
   let _borderRenderQueued = false;
   let _previewGeneration = 0;
@@ -167,6 +172,7 @@
     setupBorderForm();
     setupExportControls();
     setupZoomControls();
+    setupMobileGestureIsolation();
     setupPresetSave();
     setupPresetBackup();
     setupMobileNav();
@@ -200,8 +206,9 @@
         exitCollageMode();
         CollageStudio.restore(null);
         CollageStudio.restoreTemplates(data.collageTemplates || []);
-        state.jobs = data.jobs; state.presets = data.presets;
+        state.jobs = data.jobs;
         if (data.presetBundle) Storage.importPresetBundle(data.presetBundle);
+        state.presets = withInstantCatalog(data.presets, data.jobs);
         for (const preset of data.presets.filter(p => p.isCustom)) Storage.saveCustomPreset(preset);
         if (data.output) Object.assign(state, { exportFormat: data.output.format, exportQuality: data.output.quality, exportLongEdge: data.output.longEdge, exportFilenameTemplate: data.output.filenameTemplate });
         state.pickFilter = 'all';
@@ -243,6 +250,8 @@
 
     zone.addEventListener('click', () => input.click());
     emptyBtn && emptyBtn.addEventListener('click', () => input.click());
+    document.getElementById('btn-info-upload').addEventListener('click', () => input.click());
+    document.getElementById('btn-filmstrip-upload').addEventListener('click', () => input.click());
 
     zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
     zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
@@ -268,13 +277,15 @@
     const truncated = imageFiles.length > slots;
     imageFiles.splice(slots);
 
+    const selectedPreset = activePreset();
+    const instantPreset = !state.jobs.length && selectedPreset?.instantFormat ? selectedPreset.id : null;
     for (const file of imageFiles) {
       const job = {
         id: uid(),
         file,
         exif: {},
-        presetId: null,
-        preserveSourceRatio: true,
+        presetId: instantPreset,
+        preserveSourceRatio: !instantPreset,
         overrides: { location: '', camera: '', film: '', date: '' },
         borderOverrides: {},
         infoOverrides: {},
@@ -298,7 +309,7 @@
     else updateFilmstrip();
     updateEmptyState();
     if (truncated) showToast(`最多支持 ${MAX_PHOTOS} 张，已添加前 ${imageFiles.length} 张`, 'warn');
-    else showToast(`已添加 ${imageFiles.length} 张照片`);
+    else if (!window.matchMedia('(max-width: 768px)').matches) showToast(`已添加 ${imageFiles.length} 张照片`);
     if (state.jobs.length > 1) {
       document.getElementById('btn-sync-edits')?.classList.add('sync-attention');
       setTimeout(() => document.getElementById('btn-sync-edits')?.classList.remove('sync-attention'), 4500);
@@ -310,7 +321,7 @@
     let distance = Infinity;
     for (const preset of state.presets) {
       const candidate = preset.thumb?.photoRatio;
-      if (!(candidate > 0) || preset.enforcePhotoRatio === false || preset.border?.film) continue;
+      if (!(candidate > 0) || preset.autoMatch === false || preset.enforcePhotoRatio === false || preset.border?.film) continue;
       const error = Math.abs(Math.log(candidate / ratio));
       if (error < distance) {
         distance = error;
@@ -352,6 +363,27 @@
   // ══════════════════════════════════════════════════════════════════════════
   function setupFilmstrip() {
     const strip = document.getElementById('filmstrip');
+    const bar = document.getElementById('filmstrip-bar');
+    const toggle = document.getElementById('btn-mobile-filmstrip');
+    const setExpanded = open => {
+      bar.classList.toggle('is-expanded', open);
+      toggle.setAttribute('aria-expanded', String(open));
+    };
+    toggle.addEventListener('click', event => {
+      const open = toggle.getAttribute('aria-expanded') !== 'true';
+      setExpanded(open);
+      if (!open) return;
+      const current = strip.querySelector('.strip-item.active:not([hidden])');
+      current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (event.detail === 0) (current || document.getElementById('btn-filmstrip-upload')).focus({ preventScroll: true });
+    });
+    bar.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || toggle.getAttribute('aria-expanded') !== 'true' ||
+          !window.matchMedia('(max-width: 768px)').matches) return;
+      event.stopPropagation();
+      setExpanded(false);
+      toggle.focus({ preventScroll: true });
+    });
     strip.addEventListener('contextmenu', e => { if (e.ctrlKey || e.metaKey) e.preventDefault(); });
     const move = delta => {
       const visible = state.jobs.filter(job => !state.pickFilter || state.pickFilter === 'all' || (job.pick || 'pending') === state.pickFilter);
@@ -411,7 +443,17 @@
     const items = new Map([...strip.children].map(item => [item.dataset.id, item]));
     const visible = state.jobs.filter(job => !state.pickFilter || state.pickFilter === 'all' || (job.pick || 'pending') === state.pickFilter);
     const activeIndex = visible.findIndex(job => job.id === state.activeJobId);
-    document.getElementById('filmstrip-bar').hidden = !state.jobs.length;
+    const bar = document.getElementById('filmstrip-bar');
+    const toggle = document.getElementById('btn-mobile-filmstrip');
+    const photoCount = state.jobs.length;
+    bar.hidden = !photoCount;
+    toggle.hidden = !photoCount;
+    if (!photoCount) {
+      bar.classList.remove('is-expanded');
+      toggle.setAttribute('aria-expanded', 'false');
+    }
+    toggle.setAttribute('aria-label', `照片列表，${photoCount} 张`);
+    document.getElementById('mobile-photo-count').textContent = photoCount;
     document.getElementById('filmstrip-prev').disabled = activeIndex <= 0;
     document.getElementById('filmstrip-next').disabled = activeIndex >= visible.length - 1;
 
@@ -528,30 +570,100 @@
     filterAndRenderCards();
   }
 
+  function withInstantCatalog(savedPresets, jobs) {
+    const current = new Map(Storage.allPresets().filter(preset => preset.instantFormat && !preset.isCustom)
+      .map(preset => [preset.id, preset]));
+    const oldTextDefaults = new Map();
+    const upgraded = savedPresets.map(saved => {
+      const preset = current.get(saved.id);
+      if (!preset) return saved;
+      current.delete(saved.id);
+      if (saved.isCustom) return saved;
+      const compatible = saved.instantFormat ? saved
+        : { ...preset, ...saved, category: preset.category, instantFormat: preset.instantFormat, border: { ...preset.border, ...saved.border } };
+      if (preset.category === 'polaroid' && saved.infoBar?.enabled === false && Object.keys(saved.infoBar).length === 1) {
+        oldTextDefaults.set(saved.id, { enabled: false });
+        return { ...compatible, infoBar: preset.infoBar };
+      }
+      if (saved.id === 'polaroid-classic' && saved.infoBar?.subtitleTemplate === '{date}') {
+        oldTextDefaults.set(saved.id, { subtitleTemplate: '{date}' });
+        return { ...compatible, infoBar: { ...saved.infoBar, subtitleTemplate: preset.infoBar.subtitleTemplate } };
+      }
+      return compatible;
+    });
+    for (const job of jobs) {
+      const defaults = oldTextDefaults.get(job.presetId);
+      if (!defaults || !job.infoOverrides) continue;
+      for (const [key, value] of Object.entries(defaults)) {
+        if (job.infoOverrides[key] === value) delete job.infoOverrides[key];
+      }
+    }
+    return [...upgraded, ...current.values()];
+  }
+
   function renderCategoryFilter() {
     const container = document.getElementById('category-filter');
     if (!container) return;
     container.innerHTML = '';
     const categories = [
       { id: 'all', label: '全部' },
+      ...window.PRESET_CATEGORIES.filter(cat => InstantFrames.subsets[cat.id]),
       { id: 'recommended', label: '适合当前' },
       { id: 'favorites', label: '收藏' },
       { id: 'recent', label: '最近使用' },
-      ...window.PRESET_CATEGORIES.filter(cat => cat.id !== 'all'),
+      ...window.PRESET_CATEGORIES.filter(cat => cat.id !== 'all' && !InstantFrames.subsets[cat.id]),
     ];
     categories.forEach(cat => {
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'cat-btn' + (cat.id === state.activeCategory ? ' active' : '');
       btn.textContent = cat.label;
       btn.dataset.cat = cat.id;
+      btn.setAttribute('aria-pressed', String(cat.id === state.activeCategory));
       btn.addEventListener('click', () => {
         state.activeCategory = cat.id;
-        document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        state.instantFormat = '';
+        container.querySelectorAll('.cat-btn').forEach(button => {
+          const active = button === btn;
+          button.classList.toggle('active', active);
+          button.setAttribute('aria-pressed', String(active));
+        });
+        renderInstantFormats();
         filterAndRenderCards();
+        document.getElementById('preset-grid').scrollLeft = 0;
+        document.getElementById('film-catalog').scrollLeft = 0;
       });
       container.appendChild(btn);
     });
+    renderInstantFormats();
+  }
+
+  function renderInstantFormats() {
+    const container = document.getElementById('instant-format-filter');
+    const formats = InstantFrames.subsets[state.activeCategory];
+    container.hidden = !formats;
+    if (!formats) return;
+    container.replaceChildren(...['', ...formats].map(format => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'cat-btn';
+      button.dataset.instantFormat = format;
+      button.textContent = InstantFrames.label(format) || '全部规格';
+      const selected = format === state.instantFormat;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+      button.addEventListener('click', () => {
+        state.instantFormat = format;
+        for (const chip of container.children) {
+          const active = chip === button;
+          chip.classList.toggle('active', active);
+          chip.setAttribute('aria-pressed', String(active));
+        }
+        filterAndRenderCards();
+        document.getElementById('preset-grid').scrollLeft = 0;
+      });
+      return button;
+    }));
   }
 
   function filterAndRenderCards() {
@@ -592,15 +704,22 @@
       }
     }
 
+    if (InstantFrames.subsets[state.activeCategory] && state.instantFormat) {
+      list = list.filter(preset => preset.instantFormat === state.instantFormat);
+    }
+
     if (query) {
+      const searchTokens = query.split(/\s+/);
       list = list.filter(p => {
         const ratio = formatRatio(p.thumb?.photoRatio || 1);
-        return `${Storage.getDisplayName(p)} ${p.category || ''} ${ratio}`.toLowerCase().includes(query);
+        const terms = `${Storage.getDisplayName(p)} ${p.searchTerms || ''} ${p.category || ''} ${ratio}`.toLowerCase();
+        return searchTokens.every(token => terms.includes(token));
       });
     }
 
+    const thumbnail = window.matchMedia('(max-width: 768px)').matches ? activeJob()?.thumbUrl : null;
     list.forEach(preset => {
-      const card = buildPresetCard(preset);
+      const card = buildPresetCard(preset, thumbnail);
       grid.appendChild(card);
     });
 
@@ -721,24 +840,27 @@
     });
   }
 
-  function buildPresetCard(preset) {
+  function buildPresetCard(preset, thumbnail) {
     const card = document.createElement('div');
     const isCollage = preset.isCollage;
     card.className = 'preset-card' + (preset.id === state.activePresetId ? ' active' : '');
     card.dataset.id = preset.id;
+    if (preset.instantFormat) {
+      card.title = preset.licensedReference ? `${preset.edition} · 灵感版` : preset.edition;
+    }
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
     card.setAttribute('aria-label', `使用预设 ${Storage.getDisplayName(preset)}`);
 
     // SVG 缩略图
-    const svg = isCollage ? buildCollageSVG(preset) : buildPresetSVG(preset);
+    const svg = isCollage ? buildCollageSVG(preset) : buildPresetSVG(preset, thumbnail);
     card.appendChild(svg);
 
     // ── 名称（支持双击重命名） ────────────────────────────────────────────
     const nameEl = document.createElement('span');
     nameEl.className = 'preset-name';
     nameEl.textContent = Storage.getDisplayName(preset);
-    nameEl.title = '双击重命名';
+    nameEl.title = preset.instantFormat ? `${card.title} · 双击重命名` : '双击重命名';
     nameEl.addEventListener('dblclick', e => {
       e.stopPropagation();
       startRename(preset, nameEl);
@@ -937,7 +1059,9 @@
     return svg;
   }
 
-  function buildPresetSVG(preset) {
+  let presetApertureId = 0;
+
+  function buildPresetSVG(preset, thumbnail) {
     const W = 80, H = 56; // SVG 视口
     const b = preset.border;
     const ratio = preset.thumb.photoRatio || 1;
@@ -951,10 +1075,10 @@
     const availH = H - padH * 2;
 
     // 假设边框比例（相对短边），大致估算
-    const bL = b.left  || 0.05;
-    const bR = b.right || 0.05;
-    const bT = b.top   || 0.05;
-    const bB = b.bottom|| 0.22;
+    const bL = b.left  ?? 0.05;
+    const bR = b.right ?? 0.05;
+    const bT = b.top   ?? 0.05;
+    const bB = b.bottom ?? 0.22;
 
     // 对于 SVG 展示，用画布比例反算照片区域
     // canvas_w / canvas_h = (photo_w + 2*shorter*bLR) / (photo_h + shorter*(bT+bB))
@@ -990,7 +1114,6 @@
     const pH = svgH - bTpx - bBpx;
 
     const bgColor   = b.color || '#FFFFFF';
-    // 照片区域用渐变灰表示
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('width', W);
@@ -1005,14 +1128,53 @@
     outer.setAttribute('fill', bgColor);
     outer.setAttribute('rx', 1);
     svg.appendChild(outer);
+    const artwork = b.instant && InstantFrames.thumbnail(b, svgW, svgH, {
+      x: bLpx, y: bTpx, width: pW, height: pH,
+    });
+    if (artwork) {
+      const image = document.createElementNS(ns, 'image');
+      image.setAttribute('x', offX);
+      image.setAttribute('y', offY);
+      image.setAttribute('width', svgW);
+      image.setAttribute('height', svgH);
+      image.setAttribute('preserveAspectRatio', 'none');
+      image.setAttribute('href', artwork);
+      svg.appendChild(image);
+    }
 
     // 照片占位（渐变灰）
-    const photo = document.createElementNS(ns, 'rect');
-    photo.setAttribute('x', photoX); photo.setAttribute('y', photoY);
-    photo.setAttribute('width', Math.max(pW, 1)); photo.setAttribute('height', Math.max(pH, 1));
+    const round = b.instant?.opening === 'round';
+    const photo = document.createElementNS(ns, round ? 'circle' : 'rect');
+    if (round) {
+      const opening = InstantFrames.aperture(photoX, photoY, pW, pH);
+      photo.setAttribute('cx', opening.x);
+      photo.setAttribute('cy', opening.y);
+      photo.setAttribute('r', opening.radius);
+    } else {
+      photo.setAttribute('x', photoX); photo.setAttribute('y', photoY);
+      photo.setAttribute('width', Math.max(pW, 1)); photo.setAttribute('height', Math.max(pH, 1));
+      photo.setAttribute('rx', 0.5);
+    }
     photo.setAttribute('fill', '#C8C4BC');
-    photo.setAttribute('rx', 0.5);
     svg.appendChild(photo);
+    if (thumbnail) {
+      const image = document.createElementNS(ns, 'image');
+      image.setAttribute('class', 'preset-photo-preview');
+      image.setAttribute('x', photoX);
+      image.setAttribute('y', photoY);
+      image.setAttribute('width', Math.max(pW, 1));
+      image.setAttribute('height', Math.max(pH, 1));
+      image.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+      image.setAttribute('href', thumbnail);
+      if (round) {
+        const clip = document.createElementNS(ns, 'clipPath');
+        clip.id = `instant-aperture-${++presetApertureId}`;
+        clip.appendChild(photo.cloneNode());
+        svg.appendChild(clip);
+        image.setAttribute('clip-path', `url(#${clip.id})`);
+      }
+      svg.appendChild(image);
+    }
 
     // 文字指示线（仅当有 infoBar 时）
     if (preset.infoBar?.enabled && bBpx > 4) {
@@ -1031,6 +1193,20 @@
     }
 
     return svg;
+  }
+
+  function applyPresetAppearance(job, preset, previousPreset) {
+    job.borderOverrides = { ...preset.border };
+    if (preset.presetType === 'style') return;
+    const overrides = job.infoOverrides || {};
+    const previousInfo = previousPreset?.infoBar || {};
+    const carried = preset.category === 'polaroid'
+      ? ['titleTemplate', 'subtitleTemplate', 'extraLines', 'enabled'].filter(key =>
+        overrides[key] !== undefined && overrides[key] !== previousInfo[key])
+      : [];
+    const manual = CAPTION_TEXT_FIELDS.filter(key => typeof overrides[key] === 'string');
+    job.infoOverrides = { ...preset.infoBar, ...pickInfoFields(overrides, [...carried, ...manual]) };
+    if (manual.some(key => overrides[key].trim())) job.infoOverrides.enabled = overrides.enabled ?? true;
   }
 
   function selectPreset(id) {
@@ -1068,16 +1244,9 @@
       job.presetId = id;
       job.preserveSourceRatio = Boolean(preset.border?.film);
       if (!job.preserveSourceRatio && job.cropRect) delete job.cropRect.useOwnRatio;
-      // 按 presetType 决定覆盖范围
-      if (preset.presetType === 'style') {
-        // 仅样式预设：只覆盖 border，保留现有 infoOverrides
-        job.borderOverrides = { ...preset.border };
-      } else {
-        // 完整预设：覆盖 border + infoBar
-        job.borderOverrides = { ...preset.border };
-        job.infoOverrides = { ...preset.infoBar };
-      }
+      applyPresetAppearance(job, preset, oldPreset);
       job.frameLayout = null;
+      fillInfoForm(job);
       fillBorderForm(preset, job);
     }
 
@@ -1087,15 +1256,10 @@
         if (jid === state.activeJobId) continue;
         const j = state.jobs.find(x => x.id === jid);
         if (j) {
+          const previousPreset = state.presets.find(p => p.id === j.presetId);
           j.presetId = id;
           j.preserveSourceRatio = Boolean(preset.border?.film);
-          if (preset.presetType === 'style') {
-            j.borderOverrides = { ...preset.border };
-            // 不触碰 infoOverrides
-          } else {
-            j.borderOverrides = { ...preset.border };
-            j.infoOverrides = { ...preset.infoBar };
-          }
+          applyPresetAppearance(j, preset, previousPreset);
           j.frameLayout = null;
           j.cropRect = null;
         }
@@ -1138,22 +1302,46 @@
         const job = activeJob();
         if (!job) return;
         job.overrides[f] = el.value;
+        syncResolvedCaptions(job);
         schedulePreview();
       });
     });
 
-    // 模板输入
-    ['title-tpl', 'subtitle-tpl'].forEach(key => {
-      const el = document.getElementById(`input-${key}`);
-      if (!el) return;
-      el.addEventListener('input', () => {
+    for (const name of CAPTIONS) {
+      const direct = document.getElementById(`input-${name}`);
+      const template = document.getElementById(`input-${name}-tpl`);
+      const useTemplate = document.querySelector(`[data-use-caption-template="${name}"]`);
+      const textKey = name + 'Text';
+      direct.addEventListener('input', () => {
         const job = activeJob();
         if (!job) return;
-        const field = key === 'title-tpl' ? 'titleTemplate' : 'subtitleTemplate';
-        job.infoOverrides[field] = el.value;
-        schedulePreview();
+        job.infoOverrides[textKey] = direct.value;
+        useTemplate.hidden = false;
+        if (direct.value.trim() && (job.infoOverrides.enabled ?? activePreset()?.infoBar?.enabled) === false) {
+          job.infoOverrides.enabled = true;
+          document.getElementById('info-toggle').checked = true;
+          updateControlGroupSummaries();
+        }
+        schedulePreviewNow();
       });
-    });
+      template.addEventListener('input', () => {
+        const job = activeJob();
+        if (!job) return;
+        job.infoOverrides[name + 'Template'] = template.value;
+        job.infoOverrides[textKey] = null;
+        syncResolvedCaptions(job);
+        schedulePreviewNow();
+      });
+      useTemplate.addEventListener('click', () => {
+        const job = activeJob();
+        if (!job) return;
+        recordHistory('使用文字模板');
+        job.infoOverrides[textKey] = null;
+        syncResolvedCaptions(job);
+        template.focus({ preventScroll: true });
+        schedulePreviewNow();
+      });
+    }
 
     // 模板变量点击插入
     document.querySelectorAll('.tpl-var').forEach(btn => {
@@ -1170,6 +1358,16 @@
     });
   }
 
+  function syncResolvedCaptions(job) {
+    const info = { ...activePreset()?.infoBar, ...job.infoOverrides };
+    for (const name of CAPTIONS) {
+      const content = info[name + 'Text'];
+      const manual = typeof content === 'string';
+      setVal(`input-${name}`, manual ? content : CanvasRenderer.resolveTemplate(info[name + 'Template'], job));
+      document.querySelector(`[data-use-caption-template="${name}"]`).hidden = !manual;
+    }
+  }
+
   function fillInfoForm(job) {
     if (!job) return;
     const ov = job.overrides || {};
@@ -1183,6 +1381,7 @@
     const info = preset ? preset.infoBar : {};
     setVal('input-title-tpl',    job.infoOverrides?.titleTemplate    ?? info?.titleTemplate    ?? '');
     setVal('input-subtitle-tpl', job.infoOverrides?.subtitleTemplate ?? info?.subtitleTemplate ?? '');
+    syncResolvedCaptions(job);
 
     // EXIF 详情
     updateExifDisplay(exif);
@@ -1705,7 +1904,9 @@
 
     const bc = document.getElementById('border-color');
     if (bc) bc.value = b.color || '#FFFFFF';
-    setVal('background-mode', b.backgroundMode || 'solid');
+    const hasInstantPattern = Boolean(b.instant?.pattern && b.instant.pattern !== 'solid');
+    document.querySelector('#background-mode option[value="instant"]').hidden = !hasInstantPattern;
+    setVal('background-mode', b.backgroundMode || (hasInstantPattern ? 'instant' : 'solid'));
     setVal('background-color-2', b.backgroundColor2 || '#E8E1D5');
     setVal('background-angle', b.backgroundAngle ?? 135);
     setVal('texture-opacity', b.textureOpacity ?? .16);
@@ -1784,6 +1985,7 @@
     // 额外文字行
     rebuildExtraLinesList(job);
     updateControlGroupSummaries();
+    syncMobileQuickSlider();
   }
 
   function applyBorderOverride(key, val) {
@@ -1839,9 +2041,9 @@
   // 导出设置
   // ══════════════════════════════════════════════════════════════════════════
   function setupExportControls() {
-    // 导出 Tab 按钮 → 顶部主按钮
-    const s2 = document.getElementById('btn-export-single2');
-    if (s2) s2.addEventListener('click', doExportSingle);
+    for (const id of SINGLE_EXPORT_TEXT_BUTTONS) {
+      document.getElementById(id).addEventListener('click', doExportSingle);
+    }
     const b2 = document.getElementById('btn-export-batch2');
     if (b2) b2.addEventListener('click', doExportBatch);
 
@@ -1900,9 +2102,16 @@
     const job = activeJob();
     if (!job) { showToast('请先上传照片', 'warn'); return; }
     const btn = document.getElementById('btn-export-single');
-    const panelBtn = document.getElementById('btn-export-single2');
-    if (btn) { btn.disabled = true; btn.classList.add('is-busy'); btn.dataset.tooltip = '正在导出…'; btn.setAttribute('aria-label', '正在导出'); }
-    if (panelBtn) { panelBtn.disabled = true; panelBtn.textContent = '导出中…'; }
+    if (btn.classList.contains('is-busy')) return;
+    const panelButtons = SINGLE_EXPORT_TEXT_BUTTONS.map(id => document.getElementById(id));
+    btn.disabled = true;
+    btn.classList.add('is-busy');
+    btn.dataset.tooltip = '正在导出…';
+    btn.setAttribute('aria-label', '正在导出');
+    for (const panelButton of panelButtons) {
+      panelButton.disabled = true;
+      panelButton.textContent = '导出中…';
+    }
 
     try {
       await pendingPhotoImports.get(job);
@@ -1914,8 +2123,14 @@
     } catch (e) {
       showToast('导出失败: ' + e.message, 'error');
     } finally {
-      if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); btn.dataset.tooltip = '保存当前照片'; btn.setAttribute('aria-label', '保存当前照片'); }
-      if (panelBtn) { panelBtn.disabled = false; panelBtn.textContent = '保存当前照片'; }
+      btn.disabled = !state.jobs.length;
+      btn.classList.remove('is-busy');
+      btn.dataset.tooltip = '保存当前照片';
+      btn.setAttribute('aria-label', '保存当前照片');
+      for (const panelButton of panelButtons) {
+        panelButton.disabled = btn.disabled;
+        panelButton.textContent = '保存当前照片';
+      }
     }
   }
 
@@ -2128,18 +2343,20 @@
     scheduleSessionSave();
   }
 
-  /** 拖拽专用：RAF 节流，立即渲染，跳过上一帧仍在渲染的情况 */
+  /** 拖拽和滑杆共用，按动画帧合并请求，忙时补绘最新状态。 */
   function schedulePreviewNow() {
     clearTimeout(previewDebounce);
     if (_rafPreview) cancelAnimationFrame(_rafPreview);
     _rafPreview = requestAnimationFrame(() => {
       _rafPreview = null;
-      if (!state.isRendering) renderPreview();
+      if (state.isRendering) _previewQueued = true;
+      else renderPreview();
     });
     scheduleSessionSave();
   }
 
   async function renderPreview() {
+    _previewQueued = false;
     const generation = ++_previewGeneration;
     const job = activeJob();
     if (!job) return;
@@ -2170,6 +2387,7 @@
       if (generation === _previewGeneration) {
         state.isRendering = false;
         if (indicator) indicator.hidden = true;
+        if (_previewQueued) schedulePreviewNow();
       }
     }
   }
@@ -2257,6 +2475,7 @@
     document.getElementById('btn-zoom-in')?.addEventListener('click', () => changeZoom(0.2));
     document.getElementById('btn-zoom-out')?.addEventListener('click', () => changeZoom(-0.2));
     document.getElementById('btn-zoom-fit')?.addEventListener('click', () => setZoom('fit'));
+    document.getElementById('btn-mobile-zoom-fit')?.addEventListener('click', () => setZoom('fit'));
     document.getElementById('btn-pan')?.addEventListener('click', () => {
       state.panEnabled = !state.panEnabled;
       updatePanAvailability();
@@ -2390,11 +2609,21 @@
       borderOverlay.addEventListener('pointerup', finishPan, { capture: true });
       borderOverlay.addEventListener('pointercancel', finishPan, { capture: true });
     }
-    // iOS Safari 的旧版 gesture 事件也限制在画布内，避免放大整个网页。
-    ['gesturestart', 'gesturechange', 'gestureend'].forEach(type => {
-      wrapper.addEventListener(type, e => e.preventDefault(), { passive: false });
-      borderOverlay?.addEventListener(type, e => e.preventDefault(), { passive: false });
-    });
+  }
+
+  function setupMobileGestureIsolation() {
+    const touchLayout = window.matchMedia('(max-width: 768px), (any-pointer: coarse)');
+    const previewSurface = '#preview-wrapper, #border-resize-overlay';
+    const editorSurface = 'button, input, select, textarea, summary, [role="button"], #crop-overlay, #collage-canvas, #carousel-canvas';
+    // WebKit can start a native page zoom even if the active tool handles pointer events.
+    const preventEditorZoom = event => {
+      if (event.target.closest?.(previewSurface) || (touchLayout.matches && event.target.closest?.(editorSurface))) {
+        event.preventDefault();
+      }
+    };
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+      document.getElementById('app').addEventListener(type, preventEditorZoom, { capture: true, passive: false });
+    }
   }
 
   function updatePanAvailability() {
@@ -2418,8 +2647,12 @@
 
   function setZoom(z) {
     state.zoom = z;
+    const displayValue = z === 'fit' ? '适应' : Math.round(z * 100) + '%';
     const label = document.getElementById('zoom-label');
-    if (label) label.textContent = z === 'fit' ? '适应' : Math.round(z * 100) + '%';
+    if (label) label.textContent = displayValue;
+    const fit = document.getElementById('btn-mobile-zoom-fit');
+    fit.textContent = displayValue;
+    fit.setAttribute('aria-label', z === 'fit' ? '适应画布' : `${displayValue}，点击适应画布`);
     const wrapper = document.getElementById('preview-wrapper');
     const canvas  = document.getElementById('canvas-preview');
     if (wrapper && canvas) applyZoom(wrapper, canvas);
@@ -2561,36 +2794,206 @@
   // ══════════════════════════════════════════════════════════════════════════
   function closeMobilePanel() {
     document.getElementById('panel-left')?.classList.remove('mobile-open');
+    document.querySelector('.workspace')?.classList.remove('mobile-docked', 'mobile-preset-strip', 'mobile-info-dock');
     const backdrop = document.getElementById('mobile-panel-backdrop');
     if (backdrop) backdrop.hidden = true;
+    const quick = document.getElementById('mobile-live-adjustment');
+    if (!quick.hidden) {
+      quick.hidden = true;
+      if (quick.dataset.mode === 'text' && state.textPosMode) exitTextPosMode();
+    }
     document.querySelectorAll('.mobile-nav-tab').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+  }
+
+  function positionMobilePanel(panel, docked) {
+    const workspace = document.querySelector('.workspace');
+    const presetStrip = docked && panel === 'presets';
+    workspace.classList.toggle('mobile-docked', docked);
+    workspace.classList.toggle('mobile-preset-strip', presetStrip);
+    workspace.classList.toggle('mobile-info-dock', docked && panel === 'info');
+    document.getElementById('btn-mobile-preset-tools').hidden = !presetStrip;
+    document.getElementById('mobile-panel-backdrop').hidden = docked;
+    return presetStrip;
+  }
+
+  function syncMobileQuickSlider() {
+    const quick = document.getElementById('mobile-live-adjustment');
+    if (quick.hidden) return;
+    const choice = quick.querySelector('[data-live-group]:not([hidden]) [aria-pressed="true"]');
+    const source = document.getElementById(choice.dataset.liveSource);
+    const editCaption = document.getElementById('btn-mobile-edit-caption');
+    editCaption.hidden = quick.dataset.mode !== 'text';
+    if (!editCaption.hidden) {
+      const label = choice.dataset.captionInput ? '编辑' + choice.textContent : '编辑主副标题';
+      editCaption.setAttribute('aria-label', label);
+      editCaption.title = label;
+    }
+    const slider = document.getElementById('mobile-live-range');
+    slider.min = source.min;
+    slider.max = source.max;
+    slider.step = source.step;
+    slider.value = source.value;
+    slider.setAttribute('aria-label', choice.getAttribute('aria-label'));
+    const percent = Number((Number(slider.value) * 100).toFixed(1));
+    const value = percent + '%';
+    slider.setAttribute('aria-valuetext', value);
+    document.getElementById('mobile-live-value').textContent = value;
+  }
+
+  function showMobileQuickAdjustment(mode) {
+    closeMobilePanel();
+    const quick = document.getElementById('mobile-live-adjustment');
+    quick.dataset.mode = mode;
+    for (const group of quick.querySelectorAll('[data-live-group]')) {
+      group.hidden = group.dataset.liveGroup !== mode;
+    }
+    quick.hidden = false;
+    if (state.zoom !== 'fit') setZoom('fit');
+    syncMobileQuickSlider();
   }
 
   function setupMobileNav() {
     const backdrop = document.getElementById('mobile-panel-backdrop');
+    const panelEl = document.getElementById('panel-left');
+    const workspace = panelEl.closest('.workspace');
+    const title = document.getElementById('mobile-sheet-title');
+    const closeButton = document.getElementById('btn-close-mobile-panel');
+    const saveButton = document.getElementById('btn-mobile-export-single');
+    const presetTools = document.getElementById('btn-mobile-preset-tools');
+    const quick = document.getElementById('mobile-live-adjustment');
+    const range = document.getElementById('mobile-live-range');
+    const borderTab = document.querySelector('.mobile-nav-tab[data-panel="border"]');
+    const infoTab = document.querySelector('.mobile-nav-tab[data-panel="info"]');
+    const tabs = [...document.querySelectorAll('.mobile-nav-tab')];
     const mobile = window.matchMedia('(max-width: 768px)');
-    backdrop?.addEventListener('click', closeMobilePanel);
-    mobile.addEventListener('change', closeMobilePanel);
-    document.querySelectorAll('.mobile-nav-tab').forEach(btn => {
-      btn.setAttribute('aria-controls', 'panel-left');
-      btn.setAttribute('aria-expanded', 'false');
-      btn.addEventListener('click', () => {
-        const panel = btn.dataset.panel;
-        document.querySelectorAll('.mobile-nav-tab').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+    const map = { presets: 'presets', info: 'info', border: 'border', stickers: 'stickers', export: 'output' };
+    let adjusting = false;
 
-        // 映射到左侧 tab
-        const map = { presets: 'presets', info: 'info', border: 'border', stickers: 'stickers', export: 'output' };
-        const tabName = map[panel] || 'presets';
-        const tabBtn = document.querySelector(`.panel-tab[data-tab="${tabName}"]`);
-        if (tabBtn) tabBtn.click();
+    const app = document.getElementById('app');
+    const crop = document.getElementById('crop-overlay');
+    const collage = document.getElementById('collage-overlay');
+    const observeEditors = new MutationObserver(() => {
+      app.classList.toggle('is-cropping', !crop.hidden);
+      app.classList.toggle('is-subediting', !crop.hidden || !collage.hidden);
+    });
+    for (const editor of [crop, collage]) observeEditors.observe(editor, { attributeFilter: ['hidden'] });
 
-        // 移动端：显示/隐藏左侧面板
-        const panelEl = document.getElementById('panel-left');
-        panelEl?.classList.toggle('mobile-open', true);
-        if (backdrop) backdrop.hidden = false;
-        document.querySelectorAll('.mobile-nav-tab').forEach(b => b.setAttribute('aria-expanded', String(b === btn)));
+    function setPresetToolsExpanded(expanded) {
+      const label = expanded ? '返回横滑预设' : '搜索与管理';
+      presetTools.setAttribute('aria-expanded', String(expanded));
+      presetTools.setAttribute('aria-label', label);
+      presetTools.title = label;
+      presetTools.querySelector('use').setAttribute('href', expanded ? '#icon-back' : '#icon-search');
+    }
+
+    function setActiveTab(btn) {
+      for (const tab of tabs) {
+        tab.classList.toggle('active', tab === btn);
+        tab.setAttribute('aria-expanded', String(tab === btn));
+      }
+    }
+
+    function openPanel(btn, docked, keyboard) {
+      closeMobilePanel();
+      const panel = btn.dataset.panel;
+      document.querySelector(`.panel-tab[data-tab="${map[panel]}"]`).click();
+      title.textContent = btn.textContent.trim();
+      saveButton.hidden = panel !== 'export';
+      const presetStrip = positionMobilePanel(panel, docked);
+      setPresetToolsExpanded(false);
+      panelEl.classList.add('mobile-open');
+      setActiveTab(btn);
+      if (docked && state.zoom !== 'fit') setZoom('fit');
+      if (panel === 'info') document.getElementById('tab-info').scrollTop = 0;
+      if (keyboard) requestAnimationFrame(() => {
+        if (btn.getAttribute('aria-expanded') === 'true') closeButton.focus({ preventScroll: true });
       });
+      if (presetStrip) {
+        document.querySelector('#preset-grid .preset-card.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
+
+    backdrop?.addEventListener('click', closeMobilePanel);
+    closeButton.addEventListener('click', () => {
+      const activeTab = document.querySelector('.mobile-nav-tab[aria-expanded="true"]');
+      closeMobilePanel();
+      activeTab?.focus({ preventScroll: true });
+    });
+    mobile.addEventListener('change', closeMobilePanel);
+    for (const btn of tabs) {
+      btn.setAttribute('aria-controls', btn === borderTab ? 'mobile-live-adjustment panel-left' : 'panel-left');
+      btn.setAttribute('aria-expanded', 'false');
+      btn.addEventListener('click', event => {
+        if (btn.getAttribute('aria-expanded') === 'true') {
+          closeMobilePanel();
+          return;
+        }
+        if (btn === borderTab && activeJob()) {
+          if (state.borderResizeMode) exitBorderResizeMode();
+          showMobileQuickAdjustment('border');
+          setActiveTab(btn);
+          if (event.detail === 0) range.focus({ preventScroll: true });
+        } else {
+          openPanel(btn, Boolean(activeJob()), event.detail === 0);
+        }
+      });
+    }
+    presetTools.addEventListener('click', () => {
+      const expanded = !workspace.classList.toggle('mobile-preset-strip');
+      setPresetToolsExpanded(expanded);
+      if (!expanded) {
+        const search = document.getElementById('preset-search');
+        if (search.value) {
+          search.value = '';
+          search.dispatchEvent(new Event('input'));
+        }
+        document.getElementById('tab-presets').scrollTop = 0;
+      }
+    });
+    quick.addEventListener('click', event => {
+      const button = event.target.closest('[data-live-source]');
+      if (!button) return;
+      for (const option of button.parentNode.children) {
+        option.setAttribute('aria-pressed', String(option === button));
+      }
+      adjusting = false;
+      syncMobileQuickSlider();
+    });
+    range.addEventListener('input', () => {
+      const job = activeJob();
+      if (!job || quick.hidden) return;
+      const choice = quick.querySelector('[data-live-group]:not([hidden]) [aria-pressed="true"]');
+      const source = document.getElementById(choice.dataset.liveSource);
+      if (range.value === source.value) return;
+      if (!adjusting) recordHistory(choice.getAttribute('aria-label'));
+      adjusting = true;
+      source.value = range.value;
+      source.dispatchEvent(new Event('input', { bubbles: true }));
+      syncMobileQuickSlider();
+      schedulePreviewNow();
+    });
+    ['change', 'blur', 'pointercancel'].forEach(type => {
+      range.addEventListener(type, () => { adjusting = false; });
+    });
+    document.getElementById('btn-mobile-live-done').addEventListener('click', () => {
+      const trigger = quick.dataset.mode === 'border' ? borderTab : document.getElementById('btn-text-pos');
+      closeMobilePanel();
+      trigger.focus({ preventScroll: true });
+    });
+    document.getElementById('btn-mobile-edit-caption').addEventListener('click', () => {
+      const field = quick.querySelector('[data-live-group="text"] [aria-pressed="true"]').dataset.captionInput;
+      openPanel(infoTab, true, false);
+      document.getElementById(field || 'input-title').focus({ preventScroll: true });
+    });
+    document.getElementById('btn-mobile-live-more').addEventListener('click', event => {
+      const mode = quick.dataset.mode;
+      openPanel(borderTab, true, event.detail === 0);
+      const group = document.getElementById(mode === 'border' ? 'group-dimensions' : 'group-typography');
+      const content = document.getElementById('tab-border');
+      content.scrollTop += group.getBoundingClientRect().top - content.getBoundingClientRect().top;
+    });
+    panelEl.addEventListener('input', event => {
+      if (workspace.classList.contains('mobile-docked') && event.target.type === 'range') schedulePreviewNow();
     });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMobilePanel(); });
   }
@@ -2602,6 +3005,15 @@
     const emptyState  = document.getElementById('empty-state');
     const previewArea = document.getElementById('preview-wrapper');
     const hasJobs     = state.jobs.length > 0;
+    const panel = document.querySelector('.mobile-nav-tab[aria-expanded="true"]')?.dataset.panel;
+    if (hasJobs && !emptyState.hidden && (panel === 'presets' || panel === 'info')) {
+      positionMobilePanel(panel, true);
+    }
+    if (!hasJobs && emptyState.hidden && panel === 'info') positionMobilePanel(panel, false);
+    document.getElementById('btn-info-upload').hidden = hasJobs;
+    document.getElementById('info-caption-fields').hidden = !hasJobs;
+    document.getElementById('info-automatic').hidden = !hasJobs;
+    if (!hasJobs && !document.getElementById('mobile-live-adjustment').hidden) closeMobilePanel();
     if (emptyState)  emptyState.hidden  = hasJobs;
     if (previewArea) previewArea.hidden = !hasJobs;
     const batchBadge = document.getElementById('batch-count-badge');
@@ -2610,7 +3022,11 @@
     if (syncBadge) { syncBadge.textContent = Math.max(0, state.jobs.length - 1); syncBadge.hidden = state.jobs.length < 2; }
     const syncBtn = document.getElementById('btn-sync-edits');
     if (syncBtn) syncBtn.disabled = state.jobs.length < 2;
-    ['btn-export-single', 'btn-export-single2', 'btn-export-batch', 'btn-export-batch2', 'btn-compare']
+    const exportButton = document.getElementById('btn-export-single');
+    const disableSingleExport = !hasJobs || exportButton.classList.contains('is-busy');
+    exportButton.disabled = disableSingleExport;
+    for (const id of SINGLE_EXPORT_TEXT_BUTTONS) document.getElementById(id).disabled = disableSingleExport;
+    ['btn-export-batch', 'btn-export-batch2', 'btn-compare']
       .forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !hasJobs; });
     const btnClear = document.getElementById('btn-clear-session');
     if (btnClear) btnClear.hidden = !hasJobs;
@@ -2687,10 +3103,8 @@
   }
 
   function updateHistoryButtons() {
-    const undoBtn = document.getElementById('btn-undo');
-    const redoBtn = document.getElementById('btn-redo');
-    if (undoBtn) undoBtn.disabled = !state.undoStack.length;
-    if (redoBtn) redoBtn.disabled = !state.redoStack.length;
+    for (const id of ['btn-undo', 'btn-mobile-undo']) document.getElementById(id).disabled = !state.undoStack.length;
+    for (const id of ['btn-redo', 'btn-mobile-redo']) document.getElementById(id).disabled = !state.redoStack.length;
   }
 
   function getSyncTargets(mode) {
@@ -2767,7 +3181,7 @@
     if (button) button.disabled = true;
     await pendingPhotoImports.get(source);
     recordHistory(`同步到 ${targets.length} 张照片`);
-    const contentKeys = ['titleTemplate', 'subtitleTemplate', 'extraLines'];
+    const contentKeys = ['titleTemplate', 'subtitleTemplate', 'extraLines', ...CAPTION_TEXT_FIELDS];
     const sourcePreset = state.presets.find(p => p.id === source.presetId) || activePreset();
     const sourceFinalInfo = Object.assign({}, sourcePreset?.infoBar || {}, source.infoOverrides || {});
     const styleKeys = Object.keys(sourceFinalInfo).filter(key => !contentKeys.includes(key));
@@ -2791,6 +3205,9 @@
           if (syncTextContent) {
             target.infoOverrides ||= targetInfo;
             Object.assign(target.infoOverrides, pickInfoFields(sourceFinalInfo, contentKeys));
+            for (const key of CAPTION_TEXT_FIELDS) {
+              if (sourceFinalInfo[key] === undefined) target.infoOverrides[key] = null;
+            }
             target.overrides = structuredClone(source.overrides || {});
           }
         }
@@ -2845,6 +3262,8 @@
     });
     document.getElementById('btn-undo')?.addEventListener('click', undo);
     document.getElementById('btn-redo')?.addEventListener('click', redo);
+    document.getElementById('btn-mobile-undo').addEventListener('click', undo);
+    document.getElementById('btn-mobile-redo').addEventListener('click', redo);
     document.getElementById('btn-sync-edits')?.addEventListener('click', () => openSyncModal('remaining'));
     document.getElementById('btn-sync-cancel')?.addEventListener('click', closeSyncModal);
     document.getElementById('btn-sync-confirm')?.addEventListener('click', applySyncEdits);
@@ -2861,6 +3280,7 @@
       job.borderOverrides = { ...preset.border };
       job.infoOverrides = { ...preset.infoBar };
       job.frameLayout = null;
+      fillInfoForm(job);
       fillBorderForm(preset, job); schedulePreview();
     });
     document.getElementById('btn-apply-selected')?.addEventListener('click', () => {
@@ -2948,6 +3368,12 @@
     const btnDone   = document.getElementById('btn-crop-done');
     const btnReset  = document.getElementById('btn-crop-reset');
     const btnCancel = document.getElementById('btn-crop-cancel');
+
+    const cropResize = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) cropEditorInstance?.resize(width, height, window.devicePixelRatio || 1);
+    });
+    cropResize.observe(document.getElementById('crop-overlay-inner'));
 
     btnEnter  && btnEnter.addEventListener('click',  () => enterCropMode());
     btnDone   && btnDone.addEventListener('click',   () => {
@@ -3038,6 +3464,7 @@
       updateCropTitle(preset, targetRatio);
 
       closeMobilePanel();
+      document.getElementById('crop-transform-tools').hidden = false;
       overlay.hidden = false;
       state.cropMode = true;
       updateStickerTransformHandle();
@@ -3057,6 +3484,7 @@
 
       cropEditorInstance = new CropEditor(cropCanvas, source.image, targetRatio, dpr, {
         width: source.width, height: source.height, orientation: job.orientation,
+        roundOpening: (job.borderOverrides?.instant ?? preset.border?.instant)?.opening === 'round',
       });
       cropEditorInstance.setFromCropRect(crop);
       cropHistorySnapshot = historySnapshot();
@@ -3466,6 +3894,7 @@
     const titleEl = document.getElementById('crop-title');
     if (titleEl) titleEl.textContent = `格子 ${slotIndex + 1}  ·  ${formatRatio(cellRatio)}`;
 
+    document.getElementById('crop-transform-tools').hidden = true;
     cropOverlay.hidden = false;
     state.slotCropMode  = true;
     state.slotCropIndex = slotIndex;
@@ -3521,7 +3950,10 @@
     }
 
     const btn = document.getElementById('btn-collage-export');
-    if (btn) { btn.disabled = true; btn.textContent = '导出中…'; }
+    const label = btn.querySelector('.mobile-action-label');
+    btn.disabled = true;
+    btn.setAttribute('aria-label', '导出中');
+    label.textContent = '导出中…';
 
     try {
       const titleEl    = document.getElementById('collage-title-input');
@@ -3551,7 +3983,9 @@
     } catch (e) {
       showToast('导出失败: ' + e.message, 'error');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '导出拼图'; }
+      btn.disabled = false;
+      btn.setAttribute('aria-label', '导出拼图');
+      label.textContent = '导出拼图';
     }
   }
 
@@ -4266,6 +4700,7 @@
           const toggle = document.getElementById('info-toggle');
           if (toggle) toggle.checked = true;
         }
+        if (job && window.matchMedia('(max-width: 768px)').matches) showMobileQuickAdjustment('text');
         enterTextPosMode();
         schedulePreview();
       }
@@ -4391,6 +4826,8 @@
 
   function exitTextPosMode() {
     state.textPosMode = false;
+    const quick = document.getElementById('mobile-live-adjustment');
+    if (quick.dataset.mode === 'text') quick.hidden = true;
     updateStickerTransformHandle();
     document.getElementById('btn-text-pos')?.classList.remove('active');
     const handle = document.getElementById('text-pos-handle');
@@ -4797,13 +5234,13 @@
         const legacy = {'612-h':[.04,.26,.03,.03], '617':[.04,.28,.02,.02],
           'xpan-h':[.04,.28,.03,.03], '3dxpan':[.03,.26,.03,.03],
           'lomo-rocket-h':[.04,.28,.03,.03], 'lomo-rocket-v':[.03,.14,.03,.03], 'holga-612':[.05,.26,.04,.04]};
-        state.presets = sessionState.projectPresets.map(preset => {
+        state.presets = withInstantCatalog(sessionState.projectPresets.map(preset => {
           const old = legacy[preset.id], current = window.PRESETS.find(p => p.id === preset.id);
           if (!preset.isCustom && old && current && ['top','bottom','left','right'].every((edge,i) => preset.border?.[edge] === old[i])) {
             return {...preset, border:{...preset.border, ...Object.fromEntries(['top','bottom','left','right'].map(edge => [edge,current.border[edge]]))}};
           }
           return preset;
-        });
+        }), jobs);
       }
       if (sessionState?.output) {
         state.exportFormat = sessionState.output.format; state.exportQuality = sessionState.output.quality;

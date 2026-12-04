@@ -4,6 +4,8 @@ const { test, expect } = require('@playwright/test');
 async function openCatalog(page, testInfo) {
   if (testInfo.project.name === 'mobile') {
     await page.locator('.mobile-nav-tab[data-panel="presets"]').click();
+    const tools = page.locator('#btn-mobile-preset-tools');
+    if (await tools.isVisible()) await tools.tap();
   }
   await page.getByRole('button', { name: '胶片边框', exact: true }).click();
 }
