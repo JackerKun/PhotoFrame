@@ -33,6 +33,33 @@ async function upload(page) {
   await expect(page.locator('#btn-export-single')).toBeEnabled();
 }
 
+test('mobile caption focus keeps the bottom bar attached and contains scrolling with a hardware keyboard', async ({ page }) => {
+  await upload(page);
+  await openPanel(page, 'info');
+  const title = page.getByRole('textbox', { name: '主标题', exact: true });
+  const details = page.locator('#info-automatic');
+  const navigation = page.locator('.mobile-nav');
+  await title.tap();
+  await expect(title).toBeFocused();
+  await expect(navigation).toBeVisible();
+  await expect(details.locator('.control-group-body')).toHaveCSS('display', 'none');
+  await expect.poll(() => title.evaluate(field => !field.dispatchEvent(new WheelEvent('wheel', {
+    deltaY: 100, bubbles: true, cancelable: true,
+  })))).toBe(true);
+  const bottomGap = await navigation.evaluate(nav => {
+    const viewport = window.visualViewport;
+    return viewport.pageTop - window.scrollY + viewport.height - nav.getBoundingClientRect().bottom;
+  });
+  expect(Math.abs(bottomGap)).toBeLessThanOrEqual(1);
+
+  await details.locator('summary').tap();
+  await expect(details.locator('.control-group-body')).toBeVisible();
+  await title.tap();
+  await expect.poll(() => title.evaluate(field => field.dispatchEvent(new WheelEvent('wheel', {
+    deltaY: 100, bubbles: true, cancelable: true,
+  })))).toBe(true);
+});
+
 test('mobile information opens the photo picker, then focuses the direct title field above the canvas dock', async ({ page }) => {
   await openPanel(page, 'info');
   const picker = page.locator('#btn-info-upload');
@@ -124,7 +151,7 @@ test('editor gestures stay inside the canvas or control while page zoom remains 
     );
     return {
       preview: permitsGesture('#preview-wrapper'),
-      toolbar: permitsGesture('#btn-zoom-in'),
+      toolbar: permitsGesture('#btn-zoom-fit'),
       outsideEditor: permitsGesture('.preview-toolbar'),
       scale: visualViewport.scale,
       viewport: document.querySelector('meta[name="viewport"]').content,
@@ -133,11 +160,19 @@ test('editor gestures stay inside the canvas or control while page zoom remains 
   const before = await measure();
   expect(before).toMatchObject({ preview: false, toolbar: false, outsideEditor: true, scale: 1 });
   expect(before.viewport).not.toMatch(/user-scalable|maximum-scale/);
-  const zoom = page.locator('#btn-zoom-in');
-  await zoom.tap();
-  await zoom.tap();
-  await expect(page.locator('#btn-mobile-zoom-fit')).not.toHaveText('适应');
-  expect((await measure()).scale).toBe(1);
+  await expect(page.getByRole('button', { name: '适应画布' })).toBeVisible();
+  await expect(page.locator('#btn-zoom-in')).toBeHidden();
+  await expect(page.locator('#btn-zoom-out')).toBeHidden();
+});
+
+test('browser page magnification keeps the mobile bottom bar inside the visible viewport', async ({ page, context }) => {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1.12 });
+  await expect.poll(() => page.evaluate(() => visualViewport.scale)).toBeGreaterThan(1.05);
+  await expect.poll(() => page.locator('.mobile-nav').evaluate(nav => {
+    const visibleBottom = visualViewport.pageTop - scrollY + visualViewport.height;
+    return Math.abs(visibleBottom - nav.getBoundingClientRect().bottom);
+  })).toBeLessThanOrEqual(1);
 });
 
 test('the mobile filmstrip opens on demand and can add or switch photos', async ({ page }, testInfo) => {
@@ -323,6 +358,11 @@ test('mobile border and type sliders update a fully visible portrait before the 
   const titleSize = await range.inputValue();
   await page.locator('#btn-mobile-undo').tap();
   await expect(range).not.toHaveValue(titleSize);
+  const toast = page.locator('#toast');
+  await expect(toast).toContainText('已撤销');
+  const notice = await toast.boundingBox();
+  const controls = await quick.boundingBox();
+  expect(notice.y + notice.height).toBeLessThan(controls.y);
   await page.locator('#btn-mobile-redo').tap();
   await expect(range).toHaveValue(titleSize);
   await page.getByRole('button', { name: '副标题字号' }).tap();
@@ -365,7 +405,9 @@ test('mobile crop keeps all transforms in one usable icon row', async ({ page },
   await expect.poll(size).toBe(320);
   await overlay.getByRole('button', { name: '完成构图' }).tap();
   await expect(overlay).toBeHidden();
-  await expect(page.locator('#btn-adjust-crop')).toHaveClass(/has-crop/);
+  const cropButton = page.locator('#btn-adjust-crop');
+  await expect(cropButton).toHaveClass(/has-crop/);
+  expect(await cropButton.evaluate(button => getComputedStyle(button, '::after').content)).toBe('none');
   await expect(page.locator('#btn-mobile-filmstrip')).toBeVisible();
   await expect(page.locator('#filmstrip-bar')).toBeHidden();
 });

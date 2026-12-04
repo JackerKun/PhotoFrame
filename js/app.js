@@ -2475,7 +2475,6 @@
     document.getElementById('btn-zoom-in')?.addEventListener('click', () => changeZoom(0.2));
     document.getElementById('btn-zoom-out')?.addEventListener('click', () => changeZoom(-0.2));
     document.getElementById('btn-zoom-fit')?.addEventListener('click', () => setZoom('fit'));
-    document.getElementById('btn-mobile-zoom-fit')?.addEventListener('click', () => setZoom('fit'));
     document.getElementById('btn-pan')?.addEventListener('click', () => {
       state.panEnabled = !state.panEnabled;
       updatePanAvailability();
@@ -2650,9 +2649,6 @@
     const displayValue = z === 'fit' ? '适应' : Math.round(z * 100) + '%';
     const label = document.getElementById('zoom-label');
     if (label) label.textContent = displayValue;
-    const fit = document.getElementById('btn-mobile-zoom-fit');
-    fit.textContent = displayValue;
-    fit.setAttribute('aria-label', z === 'fit' ? '适应画布' : `${displayValue}，点击适应画布`);
     const wrapper = document.getElementById('preview-wrapper');
     const canvas  = document.getElementById('canvas-preview');
     if (wrapper && canvas) applyZoom(wrapper, canvas);

@@ -16,7 +16,7 @@
   <script src="vendor/heic2any.min.js"></script>
   <script src="vendor/UTIF.js"></script>
 
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=50">
 </head>
 <body>
 <svg class="icon-definitions" aria-hidden="true" width="0" height="0" focusable="false">
@@ -923,10 +923,12 @@
         <div class="zoom-controls" aria-label="画布缩放">
           <button class="zoom-btn" id="btn-zoom-out" title="缩小" aria-label="缩小">−</button>
           <span id="zoom-label">适应</span>
-          <button class="zoom-btn" id="btn-mobile-zoom-fit" title="适应画布" aria-label="适应画布">适应</button>
           <button class="zoom-btn" id="btn-zoom-in" title="放大" aria-label="放大">+</button>
           <button class="btn-fit preview-tool-icon" id="btn-zoom-fit" title="适应画布" aria-label="适应画布">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3m13 5h3a2 2 0 0 0 2-2v-3"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3m13 5h3a2 2 0 0 0 2-2v-3"/>
+              <rect class="mobile-fit-mark" x="7.5" y="8" width="9" height="8" rx="1"/>
+            </svg>
             <span class="tool-label">适应</span>
           </button>
         </div>
@@ -1243,6 +1245,7 @@
 </div><!-- /#app -->
 
 <!-- JS 模块（顺序加载） -->
+<script src="js/mobile-viewport.js?v=49"></script>
 <script src="js/instant-frames.js"></script>
 <script src="js/presets.js"></script>
 <script src="js/film-stocks.js"></script>
@@ -1266,7 +1269,7 @@
 <script src="js/session-store.js"></script>
 <script src="js/batch-processor.js"></script>
 <script src="js/creative-tools.js"></script>
-<script src="js/app.js"></script>
+<script src="js/app.js?v=49"></script>
 
 </body>
 </html>

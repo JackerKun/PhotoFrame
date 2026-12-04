@@ -800,6 +800,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   transition: background var(--transition);
 }
 .btn-fit:hover { background: var(--border); }
+.mobile-fit-mark { display:none; }
 .preview-tool-icon { display:inline-flex;align-items:center;justify-content:center;gap:5px; }
 .preview-tool-icon svg { width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none; }
 .btn-pan { height:28px;display:inline-flex;align-items:center;gap:5px;padding:0 9px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-input);color:var(--text-3);font-size:11px; }
@@ -921,7 +922,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 }
 .mobile-panel-backdrop, .mobile-sheet-header, #btn-filmstrip-upload,
 .mobile-live-adjustment, .preview-toolbar .mobile-text-tool-icon, .mobile-action-icon,
-#btn-mobile-filmstrip, #btn-mobile-zoom-fit, .crop-touch-hint { display: none; }
+#btn-mobile-filmstrip, .crop-touch-hint { display: none; }
 .toast-warn { background: #C07A20; }
 .toast-error { background: #B83535; }
 
@@ -970,8 +971,24 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .mobile-action-label { display:none; }
   button, .preset-card { -webkit-tap-highlight-color:transparent; }
 
-  body { height: 100dvh; overflow: hidden; }
-  #app { height: 100dvh; min-height: 0; overflow: hidden; }
+  html { overflow:hidden; overscroll-behavior:none; }
+  body { position:fixed; top:0; right:0; bottom:0; left:0; }
+  #app {
+    position:absolute; top:var(--mobile-editor-top, 0px); left:0; right:0;
+    height:var(--mobile-viewport-height, 100dvh); min-height:0;
+  }
+  .workspace:not(.mobile-docked) > #panel-left,
+  #app > .mobile-nav, #app > .mobile-panel-backdrop, #app > .modal-overlay { position:absolute; }
+  #info-automatic:not([open]) > .control-group-body { display:none; }
+
+  :root.mobile-keyboard-open { --mobile-nav-height:0px; --mobile-safe-bottom:0px; }
+  .mobile-keyboard-open #app > .mobile-nav { display:none; }
+  .mobile-keyboard-open .workspace #panel-left.mobile-open {
+    max-height:66%;
+    max-height:min(100%, max(106px, 66%));
+  }
+  .mobile-keyboard-open .workspace.mobile-docked #panel-left { height:auto; }
+  .mobile-keyboard-open .workspace.mobile-info-dock #tab-info { overscroll-behavior:none; }
 
   .workspace {
     flex-direction: column;
@@ -1127,18 +1144,17 @@ input[type="checkbox"] { accent-color: var(--accent); }
     gap:3px;padding:1px 6px;margin-bottom:var(--mobile-nav-height);height:40px;overflow-x:auto;
     scrollbar-width:none;overscroll-behavior-x:contain;
   }
+  /* Use spare space on both ends without centering overflowing tools past the scroll start. */
+  .preview-toolbar::before, .preview-toolbar::after { content:''; flex:1 0 0px; }
   .preview-toolbar::-webkit-scrollbar { display:none; }
-  .zoom-controls { gap:2px;padding:1px 2px;border:1px solid var(--border);border-radius:8px;background:var(--bg-input); }
-  .zoom-btn { width:32px;height:32px;background:transparent;flex:0 0 32px; }
   .preview-toolbar .preview-tool-icon {
     width:36px;height:36px;min-width:36px;padding:0;display:inline-grid;place-items:center;border-radius:8px;flex:0 0 36px;
   }
   .preview-toolbar .preview-tool-icon svg { width:17px;height:17px; }
   .preview-toolbar #btn-text-pos svg:first-child { display:none; }
   .preview-toolbar #btn-text-pos .mobile-text-tool-icon { display:block; }
-  .preview-toolbar .tool-label,.toolbar-sep,.preview-size-info,#zoom-label,.preview-toolbar #btn-zoom-fit { display:none; }
-  #btn-mobile-zoom-fit { display:grid; place-items:center; width:40px; flex-basis:40px; font-size:11px; white-space:nowrap; }
-  #btn-mobile-zoom-fit:active { background:var(--bg-hover); }
+  .preview-toolbar .tool-label,.toolbar-sep,.preview-size-info,#zoom-label,#btn-zoom-in,#btn-zoom-out { display:none; }
+  .mobile-fit-mark { display:block; }
   .preview-toolbar .frame-tools { gap:2px;padding:1px 2px;flex:none;border-radius:8px; }
   .preview-toolbar .frame-tool-btn,.preview-toolbar .frame-align-btn {
     width:36px;height:36px;min-width:36px;min-height:36px;padding:0;display:inline-grid;place-items:center;flex:0 0 36px;
@@ -1158,10 +1174,10 @@ input[type="checkbox"] { accent-color: var(--accent); }
   #btn-mobile-filmstrip .mobile-action-icon { width:14px; height:14px; }
   #btn-mobile-filmstrip[aria-expanded="true"] { color:var(--text-1); background:var(--bg-hover); border-color:var(--accent-warm); }
   .toast {
-    bottom:calc(var(--mobile-nav-height) + 4px); max-width:calc(100% - 24px);
+    position:absolute; top:calc(var(--minitool-top, 0px) + var(--topbar-h) + 8px); bottom:auto;
+    max-width:calc(100% - 24px);
     padding:6px 12px; font-size:12px; text-align:center; white-space:normal;
   }
-  #app.is-subediting .toast { bottom:calc(var(--mobile-safe-bottom) + 25px); }
 
   #tab-border > .control-group > summary, .control-group-body, .control-group > .text-advanced-body { padding:8px; }
   .control-group-body, .control-group > .text-advanced-body { gap:8px; }
@@ -1276,16 +1292,18 @@ input[type="checkbox"] { accent-color: var(--accent); }
   cursor: pointer;
 }
 .btn-crop-trigger:hover { background: var(--border); color: var(--text-1); }
-.btn-crop-trigger.has-crop {
-  color: var(--accent-warm);
-  border-color: rgba(196,169,122,.4);
-  background: rgba(196,169,122,.08);
-}
-.btn-crop-trigger.has-crop::after {
-  content: '●';
-  font-size: 6px;
-  vertical-align: middle;
-  margin-left: 2px;
+@media (min-width: 769px) {
+  .btn-crop-trigger.has-crop {
+    color: var(--accent-warm);
+    border-color: rgba(196,169,122,.4);
+    background: rgba(196,169,122,.08);
+  }
+  .btn-crop-trigger.has-crop::after {
+    content: '●';
+    font-size: 6px;
+    vertical-align: middle;
+    margin-left: 2px;
+  }
 }
 
 /* 预览工具栏分隔 */
@@ -2148,7 +2166,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
 #tab-stickers.terrain-editing .sticker-browser { display:none; }
 @media (max-width:768px) {
   .toolbar-browser { margin-bottom:var(--mobile-nav-height); }
-  .toolbar-browser .preview-toolbar { margin-bottom:0; }
+  .toolbar-browser.horizontal-browser > .preview-toolbar { margin-bottom:0; mask-image:none; }
+  .toolbar-browser > .horizontal-arrow { display:none; }
 }
 
 .filmstrip-bar.can-scroll-left #filmstrip { mask-image:linear-gradient(to right, transparent, #000 20px); }

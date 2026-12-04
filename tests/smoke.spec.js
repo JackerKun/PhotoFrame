@@ -2,6 +2,16 @@ const { test, expect } = require('@playwright/test');
 
 const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800" fill="#ad7656"/><circle cx="600" cy="400" r="220" fill="#f5e3c0"/></svg>');
 
+async function pinchPreview(page, bounds, distance) {
+  const cdp = await page.context().newCDPSession(page);
+  const centerX = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  const touches = half => [{ x: centerX - half, y, id: 11 }, { x: centerX + half, y, id: 12 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touches(35) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touches(distance) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.topbar-logo')).toContainText('PhotoFrame');
@@ -247,21 +257,27 @@ test('mobile preview toolbar uses compact icon controls', async ({ page }, testI
   await page.locator('#file-input').setInputFiles({ name: 'mobile-toolbar.svg', mimeType: 'image/svg+xml', buffer: svg });
   await expect(page.locator('#btn-text-pos')).toBeVisible();
   await expect(page.locator('#btn-border-resize')).toBeVisible();
+  await expect(page.getByRole('button', { name: '适应画布' })).toBeVisible();
 
-  const metrics = await page.locator('.preview-toolbar').evaluate(toolbar => ({
-    height: toolbar.getBoundingClientRect().height,
-    fits: toolbar.scrollWidth <= toolbar.clientWidth + 1,
-    labels: [...toolbar.querySelectorAll('.tool-label')].map(label => getComputedStyle(label).display),
-    buttons: [...toolbar.querySelectorAll('.preview-tool-icon')]
+  const metrics = await page.locator('.preview-toolbar').evaluate(toolbar => {
+    const bounds = toolbar.getBoundingClientRect();
+    const buttons = [...toolbar.querySelectorAll('.preview-tool-icon')]
       .filter(button => !button.hidden)
-      .map(button => {
-        const bounds = button.getBoundingClientRect();
-        return { width: bounds.width, height: bounds.height };
-      }),
-  }));
+      .map(button => button.getBoundingClientRect());
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    return {
+      height: bounds.height,
+      fits: toolbar.scrollWidth <= toolbar.clientWidth + 1,
+      sideDifference: Math.abs((first.left - bounds.left) - (bounds.right - last.right)),
+      labels: [...toolbar.querySelectorAll('.tool-label')].map(label => getComputedStyle(label).display),
+      buttons: buttons.map(({ width, height }) => ({ width, height })),
+    };
+  });
 
   expect(metrics.height).toBeLessThanOrEqual(40);
   expect(metrics.fits).toBeTruthy();
+  expect(metrics.sideDifference).toBeLessThanOrEqual(1);
   expect(metrics.labels.every(display => display === 'none')).toBeTruthy();
   expect(metrics.buttons.every(button => button.width <= 42 && button.height <= 42)).toBeTruthy();
   await page.screenshot({ path: '/tmp/photoframe-mobile-toolbar.png', fullPage: true });
@@ -271,7 +287,8 @@ test('mobile keeps tools visible and pans a tall zoomed canvas vertically', asyn
   test.skip(testInfo.project.name !== 'mobile');
   const portraitSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1600"><rect width="800" height="1600" fill="#d8cdbd"/><path d="M0 800h800M400 0v1600" stroke="#514b43" stroke-width="24"/></svg>');
   await page.locator('#file-input').setInputFiles({ name: 'portrait.svg', mimeType: 'image/svg+xml', buffer: portraitSvg });
-  await page.locator('#btn-zoom-in').click();
+  await expect(page.locator('#btn-export-single')).toBeEnabled();
+  await pinchPreview(page, await page.locator('#canvas-preview').boundingBox(), 110);
   await expect(page.locator('#btn-pan')).toBeEnabled();
 
   const viewportHeight = page.viewportSize().height;
@@ -305,6 +322,7 @@ test('mobile frame tools stay compact and pinch zoom only affects the canvas', a
   await page.locator('#file-input').setInputFiles({ name: 'pinch.svg', mimeType: 'image/svg+xml', buffer: svg });
   await page.locator('#btn-border-resize').click();
   await expect(page.locator('#frame-tools')).toBeVisible();
+  expect(await page.locator('.preview-toolbar').evaluate(toolbar => toolbar.scrollWidth - toolbar.clientWidth)).toBeGreaterThan(0);
 
   const toolMetrics = await page.locator('#frame-tools').evaluate(tools => ({
     labels: [...tools.querySelectorAll('.frame-tool-label')].map(label => getComputedStyle(label).display),
@@ -320,31 +338,13 @@ test('mobile frame tools stay compact and pinch zoom only affects the canvas', a
   const canvas = page.locator('#canvas-preview');
   const beforeBounds = await canvas.boundingBox();
   const beforePageScale = await page.evaluate(() => window.visualViewport?.scale || 1);
-  const centerX = beforeBounds.x + beforeBounds.width / 2;
-  const centerY = beforeBounds.y + beforeBounds.height / 2;
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchStart',
-    touchPoints: [
-      { x: centerX - 35, y: centerY, id: 11 },
-      { x: centerX + 35, y: centerY, id: 12 },
-    ],
-  });
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchMove',
-    touchPoints: [
-      { x: centerX - 90, y: centerY, id: 11 },
-      { x: centerX + 90, y: centerY, id: 12 },
-    ],
-  });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await page.waitForTimeout(100);
+  await pinchPreview(page, beforeBounds, 90);
 
-  const afterBounds = await canvas.boundingBox();
+  await expect.poll(async () => (await canvas.boundingBox()).width).toBeGreaterThan(beforeBounds.width * 1.5);
   const afterPageScale = await page.evaluate(() => window.visualViewport?.scale || 1);
-  expect(afterBounds.width).toBeGreaterThan(beforeBounds.width * 1.5);
   expect(afterPageScale).toBe(beforePageScale);
-  await expect(page.locator('#zoom-label')).not.toHaveText('适应');
+  await page.getByRole('button', { name: '适应画布' }).tap();
+  await expect.poll(async () => Math.abs((await canvas.boundingBox()).width - beforeBounds.width)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: '/tmp/photoframe-mobile-pinch-tools.png', fullPage: true });
 });
 
