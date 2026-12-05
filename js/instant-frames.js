@@ -16,6 +16,19 @@ window.InstantFrames = (() => {
   const polaroid = 'polaroid';
   const white = '#FFFFFF';
   const black = '#181719';
+  // Front-face details measured against the references in docs/instant-paper.md.
+  const whiteStocks = {
+    classic: {
+      color: '#F6F6F6', size: [88.47, 107.52, 76.8, 78.94, 5.835, 6.1],
+      windowRadius: .16, topRadius: .15, bottomRadius: .28,
+      legacy: { top: .063, bottom: .291, left: .057, right: .057, color: '#FAF8F4', radius: .010 },
+    },
+    mini: {
+      color: '#FAFAFA', size: [54, 86, 46, 62, 4, 7],
+      windowRadius: .18, topRadius: .82, bottomCut: 1.1,
+      legacy: { top: .130, bottom: .391, left: .087, right: .087, color: white, radius: 0 },
+    },
+  };
   const rainbow = ['#F3848F', '#F7B27A', '#FFE7A0', '#BBDDB2', '#83CDE4', '#B1A5DF', '#EBA8D0'];
   const pastel = ['#FFDBC9', '#F9ECAF', '#CBE8D6', '#BFDDF2', '#DDCAEF'];
   const gold = ['#9B6B30', '#EBC981', '#C09048', '#F4DC9B'];
@@ -29,7 +42,7 @@ window.InstantFrames = (() => {
     ['sky-blue', '天空蓝', 'Sky Blue', '#9ECDEB'],
     ['lavender', '柔薰衣草', 'Soft Lavender', '#D5C5E8'],
     ['pink-lemonade', '粉红柠檬水', 'Pink Lemonade', '#F6BCCE'],
-    ['stone-gray', '石灰银', 'Stone Gray', '#ADADAB', 'metal', gray],
+    ['stone-gray', '石灰银', 'Stone Gray', '#ADADAB', 'stone', gray],
     ['rainbow', '彩虹', 'Rainbow', rainbow[0], 'gradient', rainbow],
     ...[
       ['pink', '粉', '#F6CADC'], ['peach', '桃', '#FAD7C9'], ['lemon', '黄', '#F7E9AF'],
@@ -151,8 +164,11 @@ window.InstantFrames = (() => {
   }
 
   function makePreset(category, format, entry) {
-    const [key, name, edition, color = white, pattern = 'solid', palette = [], detail] = entry;
-    const [label, width, height, photoW, photoH, left, top] = formats[format];
+    const [key, name, edition, printColor = white, pattern = 'solid', palette = [], detail] = entry;
+    const [label, ...nominal] = formats[format];
+    const stock = key === 'white' && whiteStocks[format];
+    const [width, height, photoW, photoH, left, top] = stock ? stock.size : nominal;
+    const color = stock ? stock.color : printColor;
     const role = category === polaroid ? '宝丽来 宝丽莱 Polaroid' : '拍立得 富士 Fujifilm Instax';
     const short = Math.min(photoW, photoH);
     const prefix = category === polaroid ? 'polaroid-' : 'instax-';
@@ -165,7 +181,8 @@ window.InstantFrames = (() => {
       border: {
         top: top / short, bottom: (height - top - photoH) / short,
         left: left / short, right: (width - left - photoW) / short,
-        color, radius: 0, instant: { pattern, palette, opening: detail === 'round' ? 'round' : 'rectangle' },
+        color, radius: stock ? stock.windowRadius / short : 0,
+        instant: { pattern, palette, opening: detail === 'round' ? 'round' : 'rectangle', ...(stock ? { whiteStock: format } : {}) },
       },
       infoBar: category === polaroid ? polaroidTextStyle(color) : { enabled: false },
       output: { format: 'jpeg', quality: 95, longEdge: 3000 },
@@ -175,7 +192,7 @@ window.InstantFrames = (() => {
   }
 
   const presets = [
-    makePreset(polaroid, 'classic', ['white', '经典白框', 'Classic White i-Type / 600 / SX-70', '#FAF8F4']),
+    makePreset(polaroid, 'classic', ['white', '经典白框', 'Classic White i-Type / 600 / SX-70']),
     ...classic.map(entry => makePreset(polaroid, 'classic', entry)),
     ...[
       ['white', 'Go · 白框', 'Go White Frame'],
@@ -197,19 +214,280 @@ window.InstantFrames = (() => {
     ].map(entry => makePreset(instax, 'wide', entry)),
   ];
 
-  const patternedThumbs = new WeakMap();
+  const paperThumbs = new WeakMap();
+  const surfaceTiles = new Map();
+  const tileSize = 192;
+  const tileMillimetres = 12;
 
-  function paint(ctx, width, height, { instant, color }, opening) {
+  function upgradeWhitePaper(preset, current) {
+    const stock = whiteStocks[current.border.instant.whiteStock];
+    if (!stock) return preset;
+    if (preset.border.instant?.whiteStock) {
+      if (stock === whiteStocks.mini && preset.border.color === '#E8E8E8') {
+        return { ...preset, border: { ...preset.border, color: stock.color } };
+      }
+      return preset;
+    }
+    const border = { ...preset.border, instant: { ...current.border.instant, ...preset.border.instant } };
+    for (const [key, value] of Object.entries(stock.legacy)) {
+      if (border[key] === value || border[key] === undefined) border[key] = current.border[key];
+    }
+    const oldRatio = stock === whiteStocks.classic ? 1 : 46 / 62;
+    const thumb = preset.thumb?.photoRatio === oldRatio ? { ...preset.thumb, ...current.thumb } : preset.thumb;
+    return { ...preset, border, thumb };
+  }
+
+  function seededRandom(seed) {
+    return () => {
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  }
+
+  // A periodic height field keeps the relief continuous at the tile edges.
+  function surfaceNoise(columns, rows, random) {
+    const points = Array.from({ length: columns * rows }, random);
+    const step = (a, b, fraction) => a + (b - a) * fraction * fraction * (3 - 2 * fraction);
+    return (x, y) => {
+      const u = ((x + tileSize) % tileSize) * columns / tileSize;
+      const v = ((y + tileSize) % tileSize) * rows / tileSize;
+      const left = Math.floor(u), top = Math.floor(v);
+      const right = (left + 1) % columns, bottom = (top + 1) % rows;
+      return step(
+        step(points[top * columns + left], points[top * columns + right], u - left),
+        step(points[bottom * columns + left], points[bottom * columns + right], u - left),
+        v - top,
+      );
+    };
+  }
+
+  // The classic white stock has offset rows of small pressed dimples.
+  function pressedDimple(x, y) {
+    const u = x * 6 / tileSize;
+    const v = y * 22 / tileSize;
+    const row = Math.round(v);
+    const offset = row % 2 * .5;
+    const dx = u - offset - Math.round(u - offset);
+    const dy = v - row;
+    return Math.exp(-dx * dx * 42 - dy * dy * 9);
+  }
+
+  function surfaceTile(finish) {
+    if (surfaceTiles.has(finish)) return surfaceTiles.get(finish);
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = tileSize;
+    const ctx = tile.getContext('2d');
+    const pixels = ctx.createImageData(tileSize, tileSize);
+    const random = seededRandom(6197);
+    const [columns, rows, relief, grain, tone] = {
+      satin:    [18, 48, .048, .025, .025],
+      embossed: [35, 37, .13, .034, .038],
+      foil:     [55, 48, .05, .026, .026],
+      brushed:  [4, 99, .10, .026, .05],
+      stone:    [28, 32, .14, .065, .15],
+      classic:  [24, 36, .047, .009, .045],
+      mini:     [18, 36, .034, .022, .028],
+    }[finish];
+    const height = surfaceNoise(columns, rows, random);
+    const mottling = surfaceNoise(9, 11, random);
+    for (let y = 0; y < tileSize; y++) {
+      for (let x = 0; x < tileSize; x++) {
+        const slope = finish === 'classic'
+          ? (pressedDimple(x - 1, y - 1) - pressedDimple(x + 1, y + 1)) * (.48 + height(x, y))
+          : finish === 'mini' ? height(x + y - 3, y - x - 1) - height(x + y + 3, y - x + 1)
+          : height(x - 1, y - 2) - height(x + 1, y + 2);
+        const speck = random() - .5;
+        const fleck = finish === 'stone' && speck > .46 ? (speck - .46) * 5 : 0;
+        const light = slope * relief + speck * grain + (mottling(x, y) - .5) * tone + fleck;
+        const i = (y * tileSize + x) * 4;
+        pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = light > 0 ? 255 : 0;
+        pixels.data[i + 3] = Math.round(Math.abs(light) * 255);
+      }
+    }
+    ctx.putImageData(pixels, 0, 0);
+    surfaceTiles.set(finish, tile);
+    return tile;
+  }
+
+  function traceWindow(ctx, opening, round) {
+    const { x, y, width, height, radius } = opening;
+    if (round) {
+      ctx.moveTo(x + radius, y);
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
+    } else if (!radius) {
+      ctx.rect(x, y, width, height);
+    } else {
+      const r = Math.min(radius, width / 2, height / 2);
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + width, y, x + width, y + height, r);
+      ctx.arcTo(x + width, y + height, x, y + height, r);
+      ctx.arcTo(x, y + height, x, y, r);
+      ctx.arcTo(x, y, x + width, y, r);
+      ctx.closePath();
+    }
+  }
+
+  function traceSheet(ctx, width, height, border) {
+    const stock = whiteStocks[border.instant?.whiteStock];
+    if (!stock || (border.backgroundMode && border.backgroundMode !== 'instant')) return false;
+    const unit = Math.min(width / stock.size[0], height / stock.size[1]);
+    const top = stock.topRadius * unit;
+    const bottom = (stock.bottomCut ?? stock.bottomRadius) * unit;
+    ctx.beginPath();
+    ctx.moveTo(top, 0);
+    ctx.arcTo(width, 0, width, height, top);
+    if (stock.bottomCut) {
+      ctx.lineTo(width, height - bottom);
+      ctx.lineTo(width - bottom, height);
+      ctx.lineTo(bottom, height);
+      ctx.lineTo(0, height - bottom);
+    } else {
+      ctx.arcTo(width, height, 0, height, bottom);
+      ctx.arcTo(0, height, 0, 0, bottom);
+    }
+    ctx.arcTo(0, 0, width, 0, top);
+    ctx.closePath();
+    return true;
+  }
+
+  function paintWhiteSeal(ctx, width, height, windowBottom, unit, finish) {
+    // The Mini joint catches the light in a narrow line on otherwise white paper.
+    const depth = height - windowBottom;
+    if (finish === 'mini' && depth > 0) {
+      const seamY = windowBottom + Math.min(depth * .5, 4 * unit);
+      const seam = ctx.createLinearGradient(0, seamY - unit * .09, 0, seamY + unit * .25);
+      seam.addColorStop(0, 'rgba(42,42,42,0)');
+      seam.addColorStop(.38, 'rgba(42,42,42,0.023)');
+      seam.addColorStop(.64, 'rgba(255,255,255,0.12)');
+      seam.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = seam;
+      ctx.fillRect(0, seamY - unit * .09, width, unit * .34);
+      const tabDepth = Math.min(height - seamY - unit, unit * 4.6);
+      if (tabDepth > 0) {
+        const tabWidth = Math.min(width * .08, unit * 2.05);
+        const crease = ctx.createLinearGradient(0, seamY, 0, seamY + tabDepth);
+        crease.addColorStop(0, 'rgba(45,45,45,0.11)');
+        crease.addColorStop(.35, 'rgba(45,45,45,0.07)');
+        crease.addColorStop(1, 'rgba(45,45,45,0)');
+        ctx.save();
+        ctx.strokeStyle = crease;
+        ctx.lineWidth = unit * .13;
+        ctx.beginPath();
+        for (const side of [1, -1]) {
+          const edgeX = side === 1 ? 0 : width;
+          const foldX = edgeX + side * tabWidth;
+          ctx.moveTo(edgeX, seamY - unit * .29);
+          ctx.lineTo(foldX - side * unit * .22, seamY - unit * .29);
+          ctx.quadraticCurveTo(foldX, seamY - unit * .29, foldX, seamY);
+          ctx.lineTo(foldX, seamY + tabDepth);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    const edge = Math.min(depth * .22, unit * (finish === 'mini' ? .43 : 1.35));
+    if (edge <= 0) return;
+    const seal = ctx.createLinearGradient(0, height - edge, 0, height);
+    seal.addColorStop(0, 'rgba(30,30,30,0)');
+    seal.addColorStop(.49, 'rgba(30,30,30,0.028)');
+    seal.addColorStop(.75, 'rgba(255,255,255,0.038)');
+    seal.addColorStop(1, 'rgba(30,30,30,0.12)');
+    ctx.fillStyle = seal;
+    ctx.fillRect(0, height - edge, width, edge);
+  }
+
+  function paintPaper(ctx, width, height, instant, opening, format) {
+    const isInstax = format === 'mini' || format === 'square' || format === 'wide';
+    const { pattern, whiteStock } = instant;
+    const stock = whiteStocks[whiteStock];
+    const finish = stock ? whiteStock : pattern === 'brushed' ? 'brushed'
+      : pattern === 'stone' ? 'stone'
+      : pattern === 'metal' || pattern === 'ring' ? 'foil'
+      : isInstax ? 'satin' : 'embossed';
+    const [paperW, paperH] = stock?.size || (formats[format] || formats.classic).slice(1);
+    const unit = Math.min(width / paperW, height / paperH);
+    const round = instant.opening === 'round';
+    const shade = alpha => `rgba(30,26,23,${alpha})`;
+    const highlight = alpha => `rgba(255,255,255,${alpha})`;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    traceWindow(ctx, opening, round);
+    ctx.clip('evenodd');
+
+    // A soft reflection reads as coated paper at normal phone preview size.
+    const face = ctx.createLinearGradient(0, 0, width * .78, height * .85);
+    const foil = finish === 'foil' || finish === 'brushed';
+    face.addColorStop(0, shade(foil ? .13 : stock ? .018 : .04));
+    face.addColorStop(.24, highlight(foil ? .20 : .03));
+    face.addColorStop(.43, highlight(0));
+    face.addColorStop(.68, shade(foil ? .16 : stock ? .014 : .03));
+    face.addColorStop(.85, highlight(foil ? .15 : .04));
+    face.addColorStop(1, shade(stock ? .018 : .055));
+    ctx.fillStyle = face;
+    ctx.fillRect(0, 0, width, height);
+
+    const tileScale = unit * tileMillimetres / tileSize;
+    ctx.save();
+    ctx.scale(tileScale, tileScale);
+    ctx.fillStyle = ctx.createPattern(surfaceTile(finish), 'repeat');
+    ctx.fillRect(0, 0, width / tileScale, (height - (stock ? unit * .42 : 0)) / tileScale);
+    ctx.restore();
+
+    const windowBottom = round ? opening.y + opening.radius : opening.y + opening.height;
+    const sealHeight = Math.min(unit * (isInstax ? 1.6 : 3.1), (height - windowBottom) * .42);
+    if (stock) {
+      paintWhiteSeal(ctx, width, height, windowBottom, unit, finish);
+    } else if (sealHeight > 0) {
+      const seal = ctx.createLinearGradient(0, height - sealHeight, 0, height);
+      seal.addColorStop(0, shade(0));
+      seal.addColorStop(.38, shade(isInstax ? .05 : .086));
+      seal.addColorStop(.55, highlight(.095));
+      seal.addColorStop(.78, highlight(.024));
+      seal.addColorStop(1, shade(.14));
+      ctx.fillStyle = seal;
+      ctx.fillRect(0, height - sealHeight, width, sealHeight);
+    }
+
+    // The cut window has a narrow lip. Keep it outside the picture crop.
+    const lip = ctx.createLinearGradient(0, round ? opening.y - opening.radius : opening.y, 0, windowBottom);
+    lip.addColorStop(0, shade(.15));
+    lip.addColorStop(.48, shade(.04));
+    lip.addColorStop(1, highlight(.17));
+    ctx.beginPath();
+    traceWindow(ctx, opening, round);
+    ctx.lineWidth = unit * (stock ? .19 : isInstax ? .64 : .92);
+    ctx.strokeStyle = lip;
+    ctx.stroke();
+
+    const edge = ctx.createLinearGradient(0, 0, width, height);
+    edge.addColorStop(0, highlight(.21));
+    edge.addColorStop(.55, highlight(.044));
+    edge.addColorStop(1, shade(stock ? .08 : .165));
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = unit * (stock ? .17 : .31);
+    const inset = ctx.lineWidth / 2;
+    ctx.strokeRect(inset, inset, width - inset * 2, height - inset * 2);
+    ctx.restore();
+  }
+
+  function paint(ctx, width, height, border, opening, format) {
+    const { instant } = border;
+    // Before Stone Gray had its own surface it was stored as a metallic preset.
+    const legacyStone = format === 'mini' && instant.pattern === 'metal' && instant.palette?.[0] === gray[0];
+    const paper = legacyStone ? { ...instant, pattern: 'stone' } : instant;
+    paintDecoration(ctx, width, height, { ...border, instant: paper }, opening);
+    paintPaper(ctx, width, height, paper, opening, format);
+  }
+
+  function paintDecoration(ctx, width, height, { instant, color }, opening) {
     const { pattern, palette } = instant;
     if (pattern === 'solid' || !palette?.length) return;
     const scale = Math.min(width, height) / 100;
     const w = width / scale;
     const h = height / scale;
-    let seed = 8191;
-    const random = () => {
-      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
+    const random = seededRandom(8191);
     const ink = i => palette[i % palette.length];
     const circle = (x, y, r) => {
       ctx.beginPath();
@@ -254,15 +532,10 @@ window.InstantFrames = (() => {
       palette.forEach((tone, i) => gradient.addColorStop(i / (palette.length - 1), tone));
       ctx.fillStyle = gradient;
       circle(opening.x / scale, opening.y / scale, opening.radius / scale + 4);
+    } else if (pattern === 'stone') {
+      wash([palette[1], color, palette[1], palette[2]]);
     } else if (pattern === 'gradient' || pattern === 'metal' || pattern === 'brushed') {
       wash(palette, pattern === 'brushed' ? 0 : w, h);
-      if (pattern === 'brushed') {
-        for (let y = 0; y < h; y += .45) {
-          ctx.fillStyle = y % 2 < 1 ? '#FFFFFF' : '#322A24';
-          ctx.globalAlpha = random() * .17;
-          ctx.fillRect(0, y, w, .17);
-        }
-      }
     } else if (pattern === 'dots' || pattern === 'stars' || pattern === 'galaxy' || pattern === 'glitter' || pattern === 'dust') {
       scatter(pattern === 'glitter' || pattern === 'dust' ? 430 : 125, (_, x, y) => {
         if (pattern === 'dust' && y < h * (.43 + random() * .57)) return;
@@ -412,22 +685,23 @@ window.InstantFrames = (() => {
     ctx.restore();
   }
 
-  function thumbnail(border, width, height, photo) {
-    if (border.instant.pattern === 'solid') return '';
-    if (patternedThumbs.has(border)) return patternedThumbs.get(border);
+  function thumbnail(border, width, height, photo, format) {
+    if (border.backgroundMode && border.backgroundMode !== 'instant') return '';
+    if (paperThumbs.has(border)) return paperThumbs.get(border);
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(width * 2);
     canvas.height = Math.ceil(height * 2);
     const ctx = canvas.getContext('2d');
+    if (traceSheet(ctx, canvas.width, canvas.height, border)) ctx.clip();
     ctx.fillStyle = border.color;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const opening = border.instant.opening === 'round' && aperture(
-      photo.x * canvas.width / width, photo.y * canvas.height / height,
-      photo.width * canvas.width / width, photo.height * canvas.height / height,
-    );
-    paint(ctx, canvas.width, canvas.height, border, opening);
+    const x = photo.x * canvas.width / width, y = photo.y * canvas.height / height;
+    const w = photo.width * canvas.width / width, h = photo.height * canvas.height / height;
+    const opening = border.instant.opening === 'round' ? aperture(x, y, w, h)
+      : { x, y, width: w, height: h, radius: (border.radius || 0) * Math.min(w, h) };
+    paint(ctx, canvas.width, canvas.height, border, opening, format);
     const url = canvas.toDataURL();
-    patternedThumbs.set(border, url);
+    paperThumbs.set(border, url);
     return url;
   }
 
@@ -436,7 +710,7 @@ window.InstantFrames = (() => {
   }
 
   return {
-    presets, paint, thumbnail, aperture,
+    presets, paint, thumbnail, aperture, traceSheet, upgradeWhitePaper,
     label: id => formats[id]?.[0],
     subsets: { polaroid: ['classic', 'go', 'spectra', '8x10'], instax: ['mini', 'square', 'wide'] },
   };

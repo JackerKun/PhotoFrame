@@ -579,8 +579,9 @@
       if (!preset) return saved;
       current.delete(saved.id);
       if (saved.isCustom) return saved;
-      const compatible = saved.instantFormat ? saved
-        : { ...preset, ...saved, category: preset.category, instantFormat: preset.instantFormat, border: { ...preset.border, ...saved.border } };
+      const upgradedPaper = InstantFrames.upgradeWhitePaper(saved, preset);
+      const compatible = saved.instantFormat ? upgradedPaper
+        : { ...preset, ...upgradedPaper, category: preset.category, instantFormat: preset.instantFormat, border: { ...preset.border, ...upgradedPaper.border } };
       if (preset.category === 'polaroid' && saved.infoBar?.enabled === false && Object.keys(saved.infoBar).length === 1) {
         oldTextDefaults.set(saved.id, { enabled: false });
         return { ...compatible, infoBar: preset.infoBar };
@@ -1127,10 +1128,9 @@
     outer.setAttribute('width', svgW); outer.setAttribute('height', svgH);
     outer.setAttribute('fill', bgColor);
     outer.setAttribute('rx', 1);
-    svg.appendChild(outer);
     const artwork = b.instant && InstantFrames.thumbnail(b, svgW, svgH, {
       x: bLpx, y: bTpx, width: pW, height: pH,
-    });
+    }, preset.instantFormat);
     if (artwork) {
       const image = document.createElementNS(ns, 'image');
       image.setAttribute('x', offX);
@@ -1140,6 +1140,8 @@
       image.setAttribute('preserveAspectRatio', 'none');
       image.setAttribute('href', artwork);
       svg.appendChild(image);
+    } else {
+      svg.appendChild(outer);
     }
 
     // 照片占位（渐变灰）
@@ -1153,7 +1155,7 @@
     } else {
       photo.setAttribute('x', photoX); photo.setAttribute('y', photoY);
       photo.setAttribute('width', Math.max(pW, 1)); photo.setAttribute('height', Math.max(pH, 1));
-      photo.setAttribute('rx', 0.5);
+      photo.setAttribute('rx', b.instant?.whiteStock ? (b.radius || 0) * Math.min(pW, pH) : 0.5);
     }
     photo.setAttribute('fill', '#C8C4BC');
     svg.appendChild(photo);
@@ -1904,9 +1906,8 @@
 
     const bc = document.getElementById('border-color');
     if (bc) bc.value = b.color || '#FFFFFF';
-    const hasInstantPattern = Boolean(b.instant?.pattern && b.instant.pattern !== 'solid');
-    document.querySelector('#background-mode option[value="instant"]').hidden = !hasInstantPattern;
-    setVal('background-mode', b.backgroundMode || (hasInstantPattern ? 'instant' : 'solid'));
+    document.querySelector('#background-mode option[value="instant"]').hidden = !b.instant;
+    setVal('background-mode', b.backgroundMode || (b.instant ? 'instant' : 'solid'));
     setVal('background-color-2', b.backgroundColor2 || '#E8E1D5');
     setVal('background-angle', b.backgroundAngle ?? 135);
     setVal('texture-opacity', b.textureOpacity ?? .16);

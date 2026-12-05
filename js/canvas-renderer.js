@@ -508,7 +508,7 @@ window.CanvasRenderer = (() => {
     return { canvasW, canvasH, bTop, bBottom, bLeft, bRight, photoW, photoH, shorter, crop, filmPortrait };
   }
 
-  async function renderImage(image, source, preset, job, layout) {
+  async function renderImage(image, source, preset, job, layout, matte) {
     const { canvasW, canvasH, bTop, bBottom, bLeft, photoW, photoH, shorter, crop } = layout;
     const b = effectiveBorder(preset, job);
     const radius = Math.round(shorter * (b.radius ?? 0));
@@ -520,6 +520,15 @@ window.CanvasRenderer = (() => {
     if (!ctx) throw new Error(`浏览器无法创建 ${canvasW} × ${canvasH} 像素的画布`);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
+    const shapedPaper = !b.film && InstantFrames.traceSheet(ctx, canvasW, canvasH, b);
+    if (shapedPaper) {
+      if (matte) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvasW, canvasH);
+      }
+      ctx.save();
+      ctx.clip();
+    }
 
     // 背景：纯色、渐变或程序化纹理
     if (b.film) {
@@ -532,7 +541,10 @@ window.CanvasRenderer = (() => {
       FilmFrame.draw(ctx, layout, film, label => resolveTemplate(label, job, values), paintCanvasBackground);
     } else {
       paintCanvasBackground(ctx, canvasW, canvasH, b);
-      if (b.instant && (!b.backgroundMode || b.backgroundMode === 'instant')) InstantFrames.paint(ctx, canvasW, canvasH, b, opening);
+      if (b.instant && (!b.backgroundMode || b.backgroundMode === 'instant')) {
+        const paperWindow = opening || { x: bLeft, y: bTop, width: photoW, height: photoH, radius };
+        InstantFrames.paint(ctx, canvasW, canvasH, b, paperWindow, preset.instantFormat);
+      }
     }
 
     const photoPath = (inset = 0) => {
@@ -584,14 +596,15 @@ window.CanvasRenderer = (() => {
 
     await drawStickers(ctx, canvasW, canvasH, shorter, job);
 
+    if (shapedPaper) ctx.restore();
     return canvas;
   }
 
-  async function render(file, preset, job, outputLongEdge = 0) {
+  async function render(file, preset, job, outputLongEdge = 0, { matte = false } = {}) {
     const image = await window.ImageDecoder.load(file);
     const source = { width: image.naturalWidth, height: image.naturalHeight };
     const layout = calculateLayout(source.width, source.height, preset, job, outputLongEdge);
-    return renderImage(image, source, preset, job, layout);
+    return renderImage(image, source, preset, job, layout, matte);
   }
 
   async function renderPreview(file, preset, job, maxLongEdge = 1200) {

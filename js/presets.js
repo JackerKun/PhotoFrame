@@ -638,6 +638,7 @@ window.PRESETS = [
 
 window.PRESETS = window.PRESETS.map(preset => {
   const instant = InstantFrames.presets.find(item => item.id === preset.id);
+  if (instant?.border.instant.whiteStock) return { ...instant, autoMatch: true, infoBar: preset.infoBar };
   return instant ? { ...instant, autoMatch: true, border: { ...preset.border, instant: instant.border.instant }, infoBar: preset.infoBar } : preset;
 });
 const legacyPresetIds = new Set(window.PRESETS.map(preset => preset.id));

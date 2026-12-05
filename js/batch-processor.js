@@ -96,7 +96,7 @@ window.BatchProcessor = (() => {
   }
 
   async function renderBlob(job, preset, out) {
-    const canvas = await CanvasRenderer.render(job.file, preset, job, out.longEdge ?? 0);
+    const canvas = await CanvasRenderer.render(job.file, preset, job, out.longEdge ?? 0, { matte: out.format !== 'png' });
     try {
       return await CanvasRenderer.canvasToBlob(canvas, out.format || 'jpeg', (out.quality || 95) / 100);
     } finally {
