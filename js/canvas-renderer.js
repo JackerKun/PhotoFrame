@@ -64,34 +64,60 @@ window.CanvasRenderer = (() => {
     }
   }
 
-  async function drawStickers(ctx, canvasW, canvasH, shorter, job) {
+  function rotatedExtent(centerX, centerY, width, height, rotation = 0) {
+    const angle = rotation * Math.PI / 180;
+    const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+    const halfW = (width * cos + height * sin) / 2, halfH = (height * cos + width * sin) / 2;
+    return { x:[centerX-halfW,centerX,centerX+halfW], y:[centerY-halfH,centerY,centerY+halfH] };
+  }
+
+  function stickerFrameGeometry({ canvasW, canvasH, shorter }, sticker) {
+    const reference = sticker.terrain ? Math.min(canvasW, canvasH) : shorter;
+    const width = Math.max(1, reference * Math.max(.01, sticker.scale ?? .18));
+    return {
+      x: (sticker.x ?? .5) * canvasW,
+      y: (sticker.y ?? .5) * canvasH,
+      width,
+      height: width / Math.max(.05, sticker.ratio || 1),
+    };
+  }
+
+  async function paintSticker(ctx, sticker, width, height, pixelScale = 1, contain = false) {
+    if (sticker.terrain) {
+      ctx.scale(1, height / width * TerrainMap.RATIO);
+      TerrainMap.draw(ctx, sticker.terrain, width);
+      return;
+    }
+    const img = await loadStickerImage(sticker.src);
+    if (contain) {
+      const scale = Math.min(width / img.naturalWidth, height / img.naturalHeight);
+      width = img.naturalWidth * scale;
+      height = img.naturalHeight * scale;
+    }
+    const stroke = Math.max(0, Math.min(.08, sticker.strokeWidth || 0)) * width;
+    if (stroke > .25 && Math.max(width, height) < 6000) {
+      drawStickerOutline(ctx, img, width, height, stroke, sticker.strokeColor);
+    }
+    if (sticker.shadowEnabled ?? true) {
+      const distance = Math.max(0, Math.min(.16, sticker.shadowDistance ?? .025)) * width * pixelScale;
+      ctx.shadowColor = colorWithOpacity(sticker.shadowColor || '#000000', sticker.shadowOpacity ?? .28);
+      ctx.shadowBlur = Math.max(0, Math.min(.16, sticker.shadowBlur ?? .035)) * width * pixelScale;
+      ctx.shadowOffsetX = distance * .55;
+      ctx.shadowOffsetY = distance;
+    }
+    ctx.drawImage(img, -width / 2, -height / 2, width, height);
+  }
+
+  async function drawStickers(ctx, layout, job) {
     for (const sticker of job?.stickers || []) {
       if (!sticker?.src && !sticker?.terrain) continue;
-      const reference = sticker.terrain ? Math.min(canvasW, canvasH) : shorter;
-      const width = Math.max(1, reference * Math.max(.01, sticker.scale ?? .18));
+      const { x, y, width, height } = stickerFrameGeometry(layout, sticker);
       ctx.save();
       try {
-        ctx.translate((sticker.x ?? .5) * canvasW, (sticker.y ?? .5) * canvasH);
+        ctx.translate(x, y);
         ctx.rotate((sticker.rotation || 0) * Math.PI / 180);
         ctx.globalAlpha = Math.max(.05, Math.min(1, sticker.opacity ?? 1));
-        if (sticker.terrain) {
-          TerrainMap.draw(ctx, sticker.terrain, width);
-          continue;
-        }
-        const img = await loadStickerImage(sticker.src);
-        const ratio = Math.max(.05, sticker.ratio || img.naturalWidth / img.naturalHeight || 1);
-        const height = width / ratio;
-        const stroke = Math.max(0, Math.min(.08, sticker.strokeWidth || 0)) * width;
-        if (stroke > .25) {
-          drawStickerOutline(ctx, img, width, height, stroke, sticker.strokeColor);
-        }
-        if (sticker.shadowEnabled ?? true) {
-          const distance = Math.max(0, Math.min(.16, sticker.shadowDistance ?? .025)) * width;
-          ctx.shadowColor = colorWithOpacity(sticker.shadowColor || '#000000', sticker.shadowOpacity ?? .28);
-          ctx.shadowBlur = Math.max(0, Math.min(.16, sticker.shadowBlur ?? .035)) * width;
-          ctx.shadowOffsetX = distance * .55; ctx.shadowOffsetY = distance;
-        }
-        ctx.drawImage(img, -width / 2, -height / 2, width, height);
+        await paintSticker(ctx, sticker, width, height);
       } catch (e) {
         console.warn('[Sticker] render failed', e);
       } finally {
@@ -594,7 +620,7 @@ window.CanvasRenderer = (() => {
       await drawInfoBar(ctx, layout, info, job);
     }
 
-    await drawStickers(ctx, canvasW, canvasH, shorter, job);
+    await drawStickers(ctx, layout, job);
 
     if (shapedPaper) ctx.restore();
     return canvas;
@@ -613,6 +639,11 @@ window.CanvasRenderer = (() => {
     const outputLayout = calculateLayout(source.width, source.height, preset, job, preset.output?.longEdge ?? 0);
     const canvas = await renderImage(source.image, source, preset, job, layout);
     return { canvas, layout, outputLayout };
+  }
+
+  async function getOutputLayout(file, preset, job) {
+    const source = await loadPreviewSource(file);
+    return calculateLayout(source.width,source.height,preset,job,preset.output?.longEdge ?? 0);
   }
 
   function setLastLayout(layout) { _lastLayout = layout; }
@@ -635,5 +666,5 @@ window.CanvasRenderer = (() => {
     return canvas.toDataURL(mimeType, quality);
   }
 
-  return { render, renderPreview, canvasToBlob, canvasToDataURL, resolveTemplate, calculateAutoCrop, getComposition, getLastLayout, setLastLayout, loadPreviewSource, paintCanvasBackground };
+  return { render, renderPreview, canvasToBlob, canvasToDataURL, resolveTemplate, calculateAutoCrop, getComposition, calculateLayout, getOutputLayout, getLastLayout, setLastLayout, loadPreviewSource, paintCanvasBackground, stickerFrameGeometry, rotatedExtent, paintSticker };
 })();

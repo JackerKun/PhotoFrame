@@ -33,6 +33,40 @@ async function upload(page) {
   await expect(page.locator('#btn-export-single')).toBeEnabled();
 }
 
+test('selection outline follows the photo and frame across repeated bottom menu switches', async ({ page }) => {
+  const portrait = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200"><rect width="800" height="1200" fill="#508b82"/></svg>');
+  await page.locator('#file-input').setInputFiles({ name: 'portrait.svg', mimeType: 'image/svg+xml', buffer: portrait });
+  await expect(page.locator('#frame-layer-outline')).toBeVisible();
+  const tab = name => page.locator(`.mobile-nav-tab[data-panel="${name}"]`);
+  async function checkOutline(layer) {
+    await expect(page.locator(`#editor-layer-rows [data-layer-key="${layer}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => page.evaluate(layer => {
+      const canvas = document.getElementById('canvas-preview');
+      const rect = canvas.getBoundingClientRect();
+      const outline = document.getElementById('frame-layer-outline').getBoundingClientRect();
+      const layout = CanvasRenderer.getLastLayout();
+      const sx = rect.width / canvas.width, sy = rect.height / canvas.height;
+      const photo = layer === 'photo';
+      return Math.max(
+        Math.abs(outline.left - (rect.left + (photo ? layout.bLeft * sx : 0))),
+        Math.abs(outline.top - (rect.top + (photo ? layout.bTop * sy : 0))),
+        Math.abs(outline.width - (photo ? layout.photoW * sx : rect.width)),
+        Math.abs(outline.height - (photo ? layout.photoH * sy : rect.height)),
+      );
+    }, layer)).toBeLessThan(1);
+  }
+  for (const layer of ['photo', 'border']) {
+    if (layer === 'border') {
+      await tab('border').tap();
+      await expect(page.locator('#border-resize-overlay')).toBeVisible();
+    }
+    for (const name of ['presets', 'info', 'layers', 'stickers', 'export', 'stickers', 'export', 'export']) {
+      await tab(name).tap();
+      await checkOutline(layer);
+    }
+  }
+});
+
 test('mobile caption focus keeps the bottom bar attached and contains scrolling with a hardware keyboard', async ({ page }) => {
   await upload(page);
   await openPanel(page, 'info');
@@ -248,31 +282,70 @@ for (const theme of ['studio', 'darkroom', 'warm', 'midnight']) {
   });
 }
 
+for (const withPhoto of [false, true]) {
+  test('template cards scroll vertically under horizontal filters ' + (withPhoto ? 'below a photo' : 'in the empty editor'), async ({ page, context }) => {
+    if (withPhoto) await upload(page);
+    await openPanel(page, 'presets');
+    await page.locator('#btn-graphic-presets').tap();
+    const grid = page.locator('#layout-templates');
+    const filters = page.locator('#layout-template-groups');
+    const cards = grid.locator('.layout-template');
+    await expect(cards.first()).toBeVisible();
+    expect(await filters.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    expect(await grid.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true);
+    const first = await cards.first().boundingBox();
+    const second = await cards.nth(1).boundingBox();
+    expect(second.y).toBe(first.y);
+    expect((await cards.last().boundingBox()).y).toBeGreaterThan(first.y);
+    const filterTop = (await filters.boundingBox()).y;
+    const area = await grid.boundingBox(), x = area.x + area.width / 2;
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y:area.y + area.height * .85}]});
+    for (const position of [.7,.55,.4,.25]) {
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y:area.y + area.height * position}]});
+    }
+    await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    await cdp.detach();
+    await expect.poll(() => grid.evaluate(el => el.scrollTop)).toBeGreaterThan(20);
+    expect((await filters.boundingBox()).y).toBe(filterTop);
+    await filters.getByRole('button',{name:'杂志与手册',exact:true}).tap();
+    await expect(grid).toContainText('拍摄现场手册');
+    await expect.poll(() => grid.evaluate(el => el.scrollTop)).toBe(0);
+    await cards.last().tap();
+    await expect(page.locator('.workspace')).toHaveClass(/layout-editing/);
+  });
+}
+
 test('mobile presets swipe horizontally below the image and apply without covering it', async ({ page, context }, testInfo) => {
   await page.locator('#file-input').setInputFiles(path.join(__dirname, '../docs/screenshots/demo-photo.jpg'));
   await expect(page.locator('.strip-item img')).toHaveCount(1);
   await openPanel(page, 'presets');
   const canvas = page.locator('#canvas-preview');
-  const dock = page.locator('#panel-left');
   const grid = page.locator('#preset-grid');
-  const panelBox = await dock.boundingBox();
-  const imageBox = await canvas.boundingBox();
-  const toolbarBox = await page.locator('.preview-toolbar').boundingBox();
-  expect(imageBox.y + imageBox.height).toBeLessThanOrEqual(panelBox.y + 1);
-  expect(toolbarBox.y + toolbarBox.height).toBeLessThanOrEqual(panelBox.y + 1);
-  expect(panelBox.height).toBeLessThanOrEqual(120);
+  await expect.poll(() => page.evaluate(() => {
+    const panel = document.getElementById('panel-left').getBoundingClientRect();
+    const image = document.getElementById('canvas-preview').getBoundingClientRect();
+    const toolbar = document.querySelector('.preview-toolbar').getBoundingClientRect();
+    const tags = document.getElementById('category-filter');
+    return image.bottom <= panel.top + 1 && toolbar.bottom <= panel.top + 1 && panel.height <= 190
+      && tags.scrollWidth > tags.clientWidth && tags.clientHeight <= 42;
+  })).toBe(true);
   await expect(page.locator('#mobile-panel-backdrop')).toBeHidden();
   await expect(grid.locator('image.preset-photo-preview').first()).toBeVisible();
 
-  const bounds = await grid.boundingBox();
   const cdp = await context.newCDPSession(page);
-  const y = bounds.y + bounds.height / 2;
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: bounds.x + bounds.width - 25, y }] });
-  for (const offset of [40, 75, 105, 150, 210]) {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: bounds.x + bounds.width - 25 - offset, y }] });
+  for (const strip of [page.locator('#category-filter'), grid]) {
+    const bounds = await strip.boundingBox();
+    const x = bounds.x + bounds.width - 38;
+    const y = bounds.y + bounds.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x, y }] });
+    for (const offset of [40, 75, 105, 150, 210]) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: x - offset, y }] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect.poll(() => strip.evaluate(el => el.scrollLeft)).toBeGreaterThan(100);
   }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect.poll(() => grid.evaluate(el => el.scrollLeft)).toBeGreaterThan(100);
+  await cdp.detach();
   const before = await canvas.evaluate(el => el.toDataURL());
   await grid.locator('[data-id="66"]').tap();
   await expect(grid.locator('.preset-card.active')).toHaveAttribute('data-id', '66');
@@ -306,7 +379,8 @@ test('mobile border and type sliders update a fully visible portrait before the 
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(control.y + 1);
     const hit = await canvas.evaluate(el => {
       const r = el.getBoundingClientRect();
-      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 3) === el;
+      const target = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 3);
+      return target === (document.getElementById('border-resize-overlay').hidden ? el : document.getElementById('frame-photo-mover'));
     });
     expect(hit).toBe(true);
     await expect(backdrop).toBeHidden();
@@ -371,6 +445,11 @@ test('mobile border and type sliders update a fully visible portrait before the 
   await expect(quick).toBeHidden();
   await expect(page.locator('#text-pos-handle')).toBeHidden();
   await expect(page.locator('#btn-text-pos')).toBeFocused();
+  await page.locator('#btn-text-pos').tap();
+  await page.locator('#btn-mobile-live-more').tap();
+  await expect(page.locator('#tab-info #group-typography')).toHaveAttribute('open','');
+  await expect(page.locator('#tab-info #font-scale')).toBeVisible();
+  await expect(page.locator('.mobile-nav-tab[data-panel="info"]')).toHaveAttribute('aria-expanded','true');
 });
 
 test('mobile crop keeps all transforms in one usable icon row', async ({ page }, testInfo) => {

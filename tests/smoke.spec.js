@@ -122,6 +122,7 @@ test('built-in and personal stickers render and remain editable', async ({ page 
 
   await page.locator('.panel-tab[data-tab="stickers"]').evaluate(el => el.click());
   if (testInfo.project.name === 'mobile') await page.locator('#panel-left').evaluate(el => el.classList.add('mobile-open'));
+  const stickerCategories = page.locator('#sticker-categories');
   await expect(page.locator('.sticker-category-btn')).toHaveCount(9);
   await expect.poll(() => page.locator('.sticker-card').count()).toBeGreaterThan(220);
   await expect.poll(() => page.locator('.sticker-card img').evaluateAll(images => images.filter(image => image.complete && image.naturalWidth === 0).length)).toBe(0);
@@ -143,7 +144,7 @@ test('built-in and personal stickers render and remain editable', async ({ page 
   expect(filmIdentity.velvia120).toContain('#383878');
   expect(filmIdentity.cassetteMarkup).toContain('rotate(-90)');
   expect(filmIdentity.cassetteMarkup).toContain('135 · 36 EXP');
-  await page.getByRole('button', { name: /120 胶片/ }).click();
+  await stickerCategories.getByRole('button', { name: /120 胶片/ }).click();
   await expect(page.locator('#sticker-tags')).toBeVisible();
   await page.getByRole('button', { name: 'B&W', exact: true }).click();
   await expect.poll(() => page.locator('.sticker-card').count()).toBeGreaterThan(15);
@@ -153,13 +154,13 @@ test('built-in and personal stickers render and remain editable', async ({ page 
   await expect(page.locator('#sticker-selected-name')).toHaveText('VELVIA 100');
   await expect.poll(() => page.locator('#canvas-preview').evaluate(canvas => canvas.toDataURL())).not.toBe(beforeVelvia120);
   await page.screenshot({ path: `/tmp/photoframe-velvia120-${testInfo.project.name}.png`, fullPage: true });
-  await page.getByRole('button', { name: /全部/ }).first().click();
+  await stickerCategories.getByRole('button', { name: /全部/ }).click();
   await page.locator('.sticker-card[data-sticker-id="135-portra400"]').evaluate(el => el.click());
   await expect(page.locator('#sticker-inspector')).toBeVisible();
   await expect(page.locator('#sticker-transform-handle')).toBeVisible();
   await expect.poll(() => page.locator('#canvas-preview').evaluate(canvas => canvas.toDataURL())).not.toBe(before);
   const afterFilm = await page.locator('#canvas-preview').evaluate(canvas => canvas.toDataURL());
-  await page.getByRole('button', { name: /135 胶片/ }).click();
+  await stickerCategories.getByRole('button', { name: /135 胶片/ }).click();
   await page.getByRole('button', { name: '胶卷暗盒', exact: true }).click();
   await expect.poll(() => page.locator('.sticker-card').count()).toBeGreaterThan(50);
   await page.locator('.sticker-card[data-sticker-id="135-cassette-portra400"]').evaluate(el => el.click());
@@ -172,7 +173,7 @@ test('built-in and personal stickers render and remain editable', async ({ page 
   await expect(page.locator('#sticker-selected-name')).toHaveText('VELVIA 100 暗盒');
   await expect.poll(() => page.locator('#canvas-preview').evaluate(canvas => canvas.toDataURL())).not.toBe(beforeVelvia135);
   await page.screenshot({ path: `/tmp/photoframe-velvia135-${testInfo.project.name}.png`, fullPage: true });
-  await page.getByRole('button', { name: /135 矢量/ }).click();
+  await stickerCategories.getByRole('button', { name: /135 矢量/ }).click();
   await page.locator('.sticker-card[data-sticker-id="camera-nikon-f"]').evaluate(el => el.click());
   await expect.poll(() => page.locator('#canvas-preview').evaluate(canvas => canvas.toDataURL())).not.toBe(afterFilm);
   await expect(page.locator('#sticker-attribution')).toBeHidden();
@@ -191,14 +192,14 @@ test('built-in and personal stickers render and remain editable', async ({ page 
     expect(Math.abs(zoomedHandle.y + zoomedHandle.height / 2 - (zoomedCanvas.y + zoomedCanvas.height / 2))).toBeLessThan(3);
     await page.locator('#btn-zoom-fit').click();
   }
-  await page.getByRole('button', { name: /135 实体/ }).click();
+  await stickerCategories.getByRole('button', { name: /135 实体/ }).click();
   await page.locator('.sticker-card[data-sticker-id="camera-real-nikon-f"]').evaluate(el => el.click());
   await expect(page.locator('#sticker-attribution')).toBeVisible();
   await expect(page.locator('#sticker-attribution')).toHaveAttribute('href', /commons\.wikimedia\.org/);
   const realCameraSrc = await page.evaluate(() => window.StickerLibrary.builtIns.find(asset => asset.id === 'camera-real-nikon-f').src);
   expect(realCameraSrc).toBe('assets/camera-cutouts/nikon-f.svg');
   await page.screenshot({ path: `/tmp/photoframe-cameras-${testInfo.project.name}.png`, fullPage: true });
-  await page.getByRole('button', { name: /其他/ }).click();
+  await stickerCategories.getByRole('button', { name: /其他/ }).click();
   await page.getByRole('button', { name: '旅行', exact: true }).click();
   const fitCanvas = await page.locator('#canvas-preview').boundingBox();
   const target = { x: fitCanvas.width * .24, y: fitCanvas.height * .32 };
@@ -357,6 +358,8 @@ test('professional theme and style controls affect the canvas', async ({ page },
   await page.locator('#background-mode').selectOption('linear');
   await page.locator('#border-color').evaluate(el => { el.value = '#ff0000'; el.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.locator('#background-color-2').evaluate(el => { el.value = '#0000ff'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.locator('.panel-tab[data-tab="info"]').click();
+  await page.locator('#group-typography > summary').click();
   await page.locator('#font-scale').fill('1.5');
   await page.waitForTimeout(350);
   const corners = await page.locator('#canvas-preview').evaluate(canvas => {
@@ -384,6 +387,8 @@ test('syncs the first photo style to following photos without replacing unique c
   await page.locator('.panel-tab[data-tab="border"]').click();
   await page.locator('#background-mode').selectOption('linear');
   await page.locator('#background-color-2').evaluate(el => { el.value = '#315c8c'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.locator('.panel-tab[data-tab="info"]').click();
+  await page.locator('#group-typography > summary').click();
   await page.locator('#font-scale').fill('1.45');
 
   await page.locator('#btn-sync-edits').click();

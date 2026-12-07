@@ -13,7 +13,17 @@ async function start(page, count = 2) {
   await expect(page.locator('.strip-item img')).toHaveCount(count);
   await page.locator('#btn-creative-tools').click();
 }
-async function tab(page, name) { await page.locator(`[data-page="${name}"]`).click(); }
+async function tab(page, name) {
+  if (name !== 'carousel' && await page.locator('.workspace').evaluate(el => el.classList.contains('layout-editing'))) {
+    await page.locator('#layout-back-to-frames').click();
+    await page.locator('#btn-creative-tools').click();
+  }
+  await page.locator(`[data-page="${name}"]`).click();
+}
+async function layoutCanvasProperties(page) {
+  const tab = page.locator('.mobile-nav-tab[data-panel="info"]');
+  if (await tab.isVisible() && await tab.getAttribute('aria-expanded') !== 'true') await tab.click();
+}
 async function done(page) { await expect(page.locator('#creative-status')).toHaveText('已完成'); }
 async function download(page, selector) {
   const waiting=page.waitForEvent('download'); await page.locator(selector).click();
@@ -60,7 +70,7 @@ test('complete project preserves original bytes, custom assets, captions, picks 
   await page.locator('#btn-creative-tools').click();
   await page.locator('#signature-name').fill('工程签名'); await page.locator('#signature-save').click(); await done(page);
   await tab(page,'pick'); await page.getByRole('combobox',{name:'photo-1.svg 选片标记',exact:true}).selectOption('keep');
-  await tab(page,'carousel'); await page.locator('#carousel-photo').click(); await done(page);
+  await tab(page,'carousel'); await page.locator('#carousel-photo').click();
   await page.locator('#carousel-text').click(); await page.getByRole('textbox',{name:'元素文字',exact:true}).fill('旅行故事'); await page.getByRole('textbox',{name:'元素文字',exact:true}).press('Tab');
   await tab(page,'project');
   const archive=await download(page,'#project-save'), zip=await JSZip.loadAsync(archive), manifest=JSON.parse(await zip.file('project.json').async('string'));
@@ -126,10 +136,13 @@ test('multi-recipe export honors scope, dimensions, PNG and JPEG file limits', a
 });
 
 test('continuous canvas splits cross-page images without guide lines and persists edits', async ({page}) => {
-  await start(page); await tab(page,'carousel');
+  await start(page); await tab(page,'carousel'); await layoutCanvasProperties(page);
   await page.locator('#carousel-pages').fill('2'); await page.locator('#carousel-width').fill('320'); await page.locator('#carousel-height').fill('400');
-  await page.locator('#carousel-photo').click(); await done(page);
+  await page.locator('#carousel-photo').click();
   for (const [label,value] of [['横坐标','0'],['纵坐标','0'],['宽','640'],['高','400']]) { await page.getByRole('spinbutton',{name:'元素'+label,exact:true}).fill(value); await page.getByRole('spinbutton',{name:'元素'+label,exact:true}).press('Tab'); }
+  const exportTab = page.locator('.mobile-nav-tab[data-panel="export"]');
+  if (await exportTab.isVisible()) await exportTab.click();
+  else await page.locator('#frame-inspector .panel-tab[data-tab="output"]').click();
   const zip=await JSZip.loadAsync(await download(page,'#carousel-export'));
   const files=Object.keys(zip.files).filter(name=>name.endsWith('.jpg')); expect(files).toHaveLength(2);
   const images=await Promise.all(files.map(name=>zip.file(name).async('nodebuffer')));
@@ -142,7 +155,7 @@ test('continuous canvas splits cross-page images without guide lines and persist
     } return pixels;
   },images.map(bytes=>Array.from(bytes)));
   expect(seam[0].slice(0,3).every((value,index)=>Math.abs(value-seam[1][index])<5)).toBeTruthy();
-  await page.reload(); await page.locator('#btn-creative-tools').click(); await tab(page,'carousel');
+  await page.reload(); await page.locator('#btn-creative-tools').click(); await tab(page,'carousel'); await layoutCanvasProperties(page);
   await expect(page.locator('#carousel-pages')).toHaveValue('2'); await expect(page.locator('#carousel-items option')).toHaveCount(2);
 });
 
@@ -250,17 +263,17 @@ test('project transaction abort preserves stored originals when a write fails', 
 
 test('long carousel canvases support wheel and page navigation without secure UUID support', async ({page}) => {
   await page.addInitScript(()=>Object.defineProperty(crypto,'randomUUID',{value:undefined,configurable:true}));
-  await start(page,1);await tab(page,'carousel');await page.locator('#carousel-pages').fill('10');
-  await page.locator('#carousel-photo').click();await done(page);
+  await start(page,1);await tab(page,'carousel');await layoutCanvasProperties(page);await page.locator('#carousel-pages').fill('10');
+  await page.locator('#carousel-photo').click();
   await expect(page.locator('#carousel-items option')).toHaveCount(2);
-  const viewport=page.locator('.carousel-scroll');
+  const viewport=page.locator('#preview-wrapper');
   await expect.poll(()=>viewport.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeGreaterThan(0);
   await viewport.hover();await page.mouse.wheel(0,200);
   await expect.poll(()=>viewport.evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
   await viewport.evaluate(el=>{el.scrollLeft=0;});
   await page.locator('#carousel-next-page').click();await expect.poll(()=>viewport.evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
-  await page.locator('#carousel-pan').check();await expect(page.locator('#carousel-canvas')).toHaveCSS('touch-action','pan-x pan-y');
-  await page.locator('#carousel-pan').uncheck();await expect(page.locator('#carousel-canvas')).toHaveCSS('touch-action','none');
+  await page.locator('#btn-pan').click();await expect(page.locator('#canvas-preview')).toHaveCSS('touch-action','pan-x pan-y');
+  await page.locator('#btn-pan').click();await expect(page.locator('#canvas-preview')).toHaveCSS('touch-action','none');
 });
 
 test('studio forms stay aligned and inside the dialog across desktop and narrow screens', async ({page},testInfo) => {

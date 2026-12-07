@@ -17,10 +17,20 @@ async function openPanel(page, name, testInfo) {
   }
 }
 
+async function openTypography(page, testInfo) {
+  await openPanel(page, 'info', testInfo);
+  const styles = page.locator('#info-styles');
+  await expect(styles).toBeVisible();
+  if (await styles.getAttribute('open') === null) await styles.locator(':scope > summary').tap();
+}
+
 test('shares grouped system fonts across titles and extra lines, and remembers folds', async ({ page }, testInfo) => {
   await upload(page);
-  await openPanel(page, 'border', testInfo);
-  await expect(page.locator('#tab-border > details')).toHaveCount(7);
+  await openTypography(page, testInfo);
+  const styles = page.locator('#info-styles-body > details');
+  await expect(styles).toHaveCount(4);
+  await expect(page.locator('#tab-border #group-typography')).toHaveCount(0);
+  await page.locator('#group-typography > summary').click();
   await expect(page.locator('#font-title option')).toHaveCount(49);
   await page.locator('#font-title').selectOption('Microsoft YaHei');
   await page.locator('#font-subtitle').selectOption('Consolas');
@@ -29,17 +39,19 @@ test('shares grouped system fonts across titles and extra lines, and remembers f
   const extra = page.getByRole('combobox', { name: '额外文字行 1 字体' });
   await expect(extra.locator('option')).toHaveCount(50);
   await extra.selectOption('Kaiti SC');
-  await page.locator('#btn-collapse-groups').click();
-  await expect(page.locator('#tab-border > details[open]')).toHaveCount(0);
+  await page.locator('#btn-collapse-info-groups').click();
+  await expect(styles.and(page.locator('[open]'))).toHaveCount(0);
   await page.locator('#group-typography > summary').click();
   await expect(page.locator('#font-title')).toHaveValue('Microsoft YaHei');
   await expect(page.locator('#font-subtitle')).toHaveValue('Consolas');
+  await expect.poll(() => page.evaluate(async () => (await SessionStore.restoreSession()).jobs.length)).toBe(2);
   await page.reload();
-  await openPanel(page, 'border', testInfo);
-  await expect(page.locator('#tab-border > details[open]')).toHaveCount(1);
+  await expect(page.locator('.strip-item img')).toHaveCount(2);
+  await openTypography(page, testInfo);
+  await expect(styles.and(page.locator('[open]'))).toHaveCount(1);
   await expect(page.locator('#group-typography')).toHaveAttribute('open', '');
-  await page.locator('#btn-expand-groups').click();
-  await expect(page.locator('#tab-border > details[open]')).toHaveCount(7);
+  await page.locator('#btn-expand-info-groups').click();
+  await expect(styles.and(page.locator('[open]'))).toHaveCount(4);
   await page.screenshot({ path: `/tmp/photoframe-groups-${testInfo.project.name}.png`, fullPage: true });
 });
 
@@ -62,7 +74,7 @@ test('mouse wheel moves sticker categories and tags without capturing vertical p
     return { edge: dispatch(-100), zoom: dispatch(100, { ctrlKey: true }), horizontal: dispatch(0, { deltaX: 100 }) };
   });
   expect(events).toEqual({ edge: false, zoom: false, horizontal: false });
-  await page.getByRole('button', { name: /135 胶片/ }).click();
+  await page.locator('#sticker-categories').getByRole('button', { name: /135 胶片/ }).click();
   const tags = page.locator('#sticker-tags');
   const overflows = await tags.evaluate(el => el.scrollWidth > el.clientWidth);
   await tags.hover();
@@ -144,7 +156,8 @@ test('batch errors recover controls and partial failures stay visible in the que
 
 test('font availability, previews and recent choices survive reload without losing portable fonts', async ({ page }, testInfo) => {
   await upload(page);
-  await openPanel(page, 'border', testInfo);
+  await openTypography(page, testInfo);
+  await page.locator('#group-typography > summary').click();
   const title = page.locator('#font-title');
   await expect(title.locator('optgroup[label="本机可用 · 系统通用"]')).toHaveCount(1);
   expect(await page.evaluate(() => FontLibrary.isAvailable('PhotoFrame Missing Font 987654321'))).toBe(false);
@@ -157,8 +170,10 @@ test('font availability, previews and recent choices survive reload without losi
   await page.locator('#btn-add-extra-line').click();
   await expect(page.locator('#group-extra > summary small')).toHaveText('1 行额外文字');
   await expect(page.locator('.extra-line-item .font-preview')).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => (await SessionStore.restoreSession()).jobs.length)).toBe(2);
   await page.reload();
-  await openPanel(page, 'border', testInfo);
+  await expect(page.locator('.strip-item img')).toHaveCount(2);
+  await openTypography(page, testInfo);
   await expect(page.locator('#font-title optgroup[label="最近使用"] option')).toHaveAttribute('value', 'KaiTi');
   await expect(page.locator('#font-title option')).toHaveCount(49);
 });

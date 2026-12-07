@@ -261,15 +261,14 @@ window.InstantFrames = (() => {
     };
   }
 
-  // The classic white stock has offset rows of small pressed dimples.
-  function pressedDimple(x, y) {
-    const u = x * 6 / tileSize;
-    const v = y * 22 / tileSize;
-    const row = Math.round(v);
-    const offset = row % 2 * .5;
-    const dx = u - offset - Math.round(u - offset);
-    const dy = v - row;
-    return Math.exp(-dx * dx * 42 - dy * dy * 9);
+  // Crossed diagonal rows of pressed cells, with a smooth shoulder around each cell.
+  function pressedCell(x, y) {
+    const u = (x + y) * 9 / tileSize;
+    const v = (y - x) * 12 / tileSize;
+    const dx = u - Math.round(u);
+    const dy = v - Math.round(v);
+    const shoulder = Math.max(0, 1 - dx * dx * 4) * Math.max(0, 1 - dy * dy * 4);
+    return shoulder * shoulder;
   }
 
   function surfaceTile(finish) {
@@ -285,20 +284,29 @@ window.InstantFrames = (() => {
       foil:     [55, 48, .05, .026, .026],
       brushed:  [4, 99, .10, .026, .05],
       stone:    [28, 32, .14, .065, .15],
-      classic:  [24, 36, .047, .009, .045],
+      classic:  [19, 23, .039, .010, .016],
+      laminate: [27, 26, .135, .032, .045],
       mini:     [18, 36, .034, .022, .028],
     }[finish];
     const height = surfaceNoise(columns, rows, random);
     const mottling = surfaceNoise(9, 11, random);
+    const pressed = finish === 'classic' || finish === 'laminate';
     for (let y = 0; y < tileSize; y++) {
       for (let x = 0; x < tileSize; x++) {
-        const slope = finish === 'classic'
-          ? (pressedDimple(x - 1, y - 1) - pressedDimple(x + 1, y + 1)) * (.48 + height(x, y))
-          : finish === 'mini' ? height(x + y - 3, y - x - 1) - height(x + y + 3, y - x + 1)
-          : height(x - 1, y - 2) - height(x + 1, y + 2);
+        let slope;
+        if (pressed) {
+          const u = x + (mottling(x + 27, y) - .5) * 3;
+          const v = y + (mottling(x, y + 23) - .5) * 3;
+          slope = (pressedCell(u - 1.8, v - 1) - pressedCell(u + 1.8, v + 1)) * (.55 + height(x, y) * .72);
+        } else if (finish === 'mini') {
+          slope = height(x + y - 3, y - x - 1) - height(x + y + 3, y - x + 1);
+        } else {
+          slope = height(x - 1, y - 2) - height(x + 1, y + 2);
+        }
         const speck = random() - .5;
         const fleck = finish === 'stone' && speck > .46 ? (speck - .46) * 5 : 0;
-        const light = slope * relief + speck * grain + (mottling(x, y) - .5) * tone + fleck;
+        const sparkle = finish === 'laminate' ? Math.max(0, slope) * (.045 + .20 * height(x, y) ** 2) : 0;
+        const light = slope * relief + speck * grain + (mottling(x, y) - .5) * tone + fleck + sparkle;
         const i = (y * tileSize + x) * 4;
         pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = light > 0 ? 255 : 0;
         pixels.data[i + 3] = Math.round(Math.abs(light) * 255);
@@ -350,7 +358,7 @@ window.InstantFrames = (() => {
     return true;
   }
 
-  function paintWhiteSeal(ctx, width, height, windowBottom, unit, finish) {
+  function paintPaperSeal(ctx, width, height, windowBottom, unit, finish) {
     // The Mini joint catches the light in a narrow line on otherwise white paper.
     const depth = height - windowBottom;
     if (finish === 'mini' && depth > 0) {
@@ -385,7 +393,7 @@ window.InstantFrames = (() => {
         ctx.restore();
       }
     }
-    const edge = Math.min(depth * .22, unit * (finish === 'mini' ? .43 : 1.35));
+    const edge = Math.min(depth * .22, unit * (finish === 'mini' ? .43 : finish === 'laminate' ? .65 : 1.35));
     if (edge <= 0) return;
     const seal = ctx.createLinearGradient(0, height - edge, 0, height);
     seal.addColorStop(0, 'rgba(30,30,30,0)');
@@ -400,10 +408,11 @@ window.InstantFrames = (() => {
     const isInstax = format === 'mini' || format === 'square' || format === 'wide';
     const { pattern, whiteStock } = instant;
     const stock = whiteStocks[whiteStock];
-    const finish = stock ? whiteStock : pattern === 'brushed' ? 'brushed'
+    const laminated = !isInstax && pattern === 'metal';
+    const finish = stock ? whiteStock : laminated ? 'laminate' : pattern === 'brushed' ? 'brushed'
       : pattern === 'stone' ? 'stone'
       : pattern === 'metal' || pattern === 'ring' ? 'foil'
-      : isInstax ? 'satin' : 'embossed';
+      : isInstax ? 'satin' : pattern === 'solid' ? 'classic' : 'embossed';
     const [paperW, paperH] = stock?.size || (formats[format] || formats.classic).slice(1);
     const unit = Math.min(width / paperW, height / paperH);
     const round = instant.opening === 'round';
@@ -417,14 +426,14 @@ window.InstantFrames = (() => {
     ctx.clip('evenodd');
 
     // A soft reflection reads as coated paper at normal phone preview size.
-    const face = ctx.createLinearGradient(0, 0, width * .78, height * .85);
+    const face = ctx.createLinearGradient(0, 0, width * (laminated ? .22 : .78), height * .85);
     const foil = finish === 'foil' || finish === 'brushed';
-    face.addColorStop(0, shade(foil ? .13 : stock ? .018 : .04));
-    face.addColorStop(.24, highlight(foil ? .20 : .03));
+    face.addColorStop(0, laminated ? highlight(.33) : shade(foil ? .13 : stock ? .018 : .04));
+    face.addColorStop(laminated ? .20 : .24, highlight(laminated ? .23 : foil ? .20 : .03));
     face.addColorStop(.43, highlight(0));
-    face.addColorStop(.68, shade(foil ? .16 : stock ? .014 : .03));
-    face.addColorStop(.85, highlight(foil ? .15 : .04));
-    face.addColorStop(1, shade(stock ? .018 : .055));
+    face.addColorStop(.68, shade(laminated ? .19 : foil ? .16 : stock ? .014 : .03));
+    face.addColorStop(.85, highlight(laminated ? .025 : foil ? .15 : .04));
+    face.addColorStop(1, shade(laminated ? .18 : stock ? .018 : .055));
     ctx.fillStyle = face;
     ctx.fillRect(0, 0, width, height);
 
@@ -432,13 +441,13 @@ window.InstantFrames = (() => {
     ctx.save();
     ctx.scale(tileScale, tileScale);
     ctx.fillStyle = ctx.createPattern(surfaceTile(finish), 'repeat');
-    ctx.fillRect(0, 0, width / tileScale, (height - (stock ? unit * .42 : 0)) / tileScale);
+    ctx.fillRect(0, 0, width / tileScale, (height - (stock || laminated ? unit * .42 : 0)) / tileScale);
     ctx.restore();
 
     const windowBottom = round ? opening.y + opening.radius : opening.y + opening.height;
     const sealHeight = Math.min(unit * (isInstax ? 1.6 : 3.1), (height - windowBottom) * .42);
-    if (stock) {
-      paintWhiteSeal(ctx, width, height, windowBottom, unit, finish);
+    if (stock || laminated) {
+      paintPaperSeal(ctx, width, height, windowBottom, unit, finish);
     } else if (sealHeight > 0) {
       const seal = ctx.createLinearGradient(0, height - sealHeight, 0, height);
       seal.addColorStop(0, shade(0));
@@ -457,7 +466,7 @@ window.InstantFrames = (() => {
     lip.addColorStop(1, highlight(.17));
     ctx.beginPath();
     traceWindow(ctx, opening, round);
-    ctx.lineWidth = unit * (stock ? .19 : isInstax ? .64 : .92);
+    ctx.lineWidth = unit * (stock ? .19 : laminated ? .24 : isInstax ? .64 : .92);
     ctx.strokeStyle = lip;
     ctx.stroke();
 

@@ -26,8 +26,8 @@ window.CollageFlow = (() => {
   }
   function setup(adapter){
     app=adapter;dialog=document.createElement('dialog');dialog.id='collage-start';dialog.className='cf-dialog';dialog.innerHTML=`
-      <header class="cf-header"><div><small>PHOTOFRAME / COLLAGE</small><h2>拼图</h2><p id="cf-step"></p></div><button id="cf-close" type="button" aria-label="关闭拼图入口" title="关闭"><svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-close"/></svg><span class="mobile-action-label">关闭</span></button></header>
-      <section id="cf-layouts"><div class="cf-section-heading"><div><h3>从喜欢的样式开始</h3><p>先选版式，再放入照片。每个样式都会保留自己的排列。</p></div><button id="cf-resume" type="button" hidden>继续上次拼图</button></div><div id="cf-styles" class="cf-styles"></div></section>
+      <header class="cf-header"><div><h2>拼图</h2><p id="cf-step"></p></div><button id="cf-close" type="button" aria-label="关闭拼图入口" title="关闭"><svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
+      <section id="cf-layouts"><div class="cf-section-heading"><div><h3>选择版式</h3></div><button id="cf-resume" type="button" hidden>继续上次拼图</button></div><div id="cf-styles" class="cf-styles"></div></section>
       <section id="cf-photos" hidden><div id="cf-choice" class="cf-choice"></div><div class="cf-section-heading"><div><h3>选择照片</h3><p id="cf-photo-hint"></p></div><button id="cf-upload" class="btn btn-primary" type="button">上传照片</button><input id="cf-files" type="file" accept="image/*,.heic,.heif,.tif,.tiff" multiple hidden></div><p id="cf-empty">还没有照片，点击「上传照片」添加。</p><div id="cf-library" class="cf-library"></div><div id="cf-order" class="cf-order" aria-label="照片排列顺序"></div></section>
       <footer class="cf-footer"><span id="cf-feedback" role="status" aria-live="polite"></span><button id="cf-back" type="button" aria-label="返回选样式" title="返回选样式"><svg class="mobile-action-icon" aria-hidden="true"><use href="#icon-back"/></svg><span class="mobile-action-label">返回选样式</span></button><button id="cf-start" class="btn btn-primary" type="button">开始编辑</button></footer>`;
     document.body.append(dialog);

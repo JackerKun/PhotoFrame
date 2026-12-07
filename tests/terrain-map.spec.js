@@ -76,6 +76,22 @@ test('adds the offline sample, moves the red pin and renders it at original reso
   else await page.locator('.panel-tab[data-tab="stickers"]').click();
   await page.getByRole('button', { name: '地图叠层', exact: true }).click();
   await expect(page.locator('#terrain-map-label')).toHaveValue('Dolomites · Field notes');
+
+  await page.locator('#carousel-text').click();
+  const mobile = testInfo.project.name === 'mobile';
+  if (mobile) await page.locator('.mobile-nav-tab[data-panel="layers"]').click();
+  const mapLayer = page.locator('#editor-layer-rows').getByRole('button', { name:/山地地图/ });
+  await mapLayer.click();
+  await expect(page.locator('#layout-property-name')).toHaveText('贴图属性');
+  await page.getByRole('button', { name:'编辑地图', exact:true }).click();
+  await expect(page.locator('#terrain-map-label')).toHaveValue('Dolomites · Field notes');
+  await page.locator('#terrain-map-label').fill('排版地图');
+  await page.locator('#terrain-map-label').press('Tab');
+  const currentLabels = await page.evaluate(async () => ({
+    frame: (await SessionStore.restoreSession()).jobs[0].stickers[0].terrain.label,
+    layout: JSON.parse(localStorage.getItem('pf_creative')).carousel.items.find(item => item.terrain).terrain.label,
+  }));
+  expect(currentLabels).toEqual({ frame:'Dolomites · Field notes', layout:'排版地图' });
 });
 
 test('searches and builds terrain from Terrarium tiles', async ({ page }, testInfo) => {

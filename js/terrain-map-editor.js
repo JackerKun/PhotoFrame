@@ -4,7 +4,7 @@ window.TerrainMapEditor = (() => {
     fade: .8, showCoordinates: true, showElevation: true, showScale: true, showNorth: true,
     background: 'transparent', backgroundColor: '#263842', backgroundOpacity: .88, ink: 'auto',
   };
-  function setup({ activeJob, selectSticker, addMap, getGPS, recordHistory, schedulePreview, showToast }) {
+  function setup({ activeJob, findMap, selectSticker, addMap, getGPS, recordHistory, schedulePreview, showToast }) {
     const byId = id => document.getElementById(id);
     const panel = byId('terrain-map-panel');
     const toggle = byId('terrain-map-open');
@@ -99,7 +99,7 @@ window.TerrainMapEditor = (() => {
       const job = activeJob();
       if (!job) { showToast('请先上传照片', 'warn'); return; }
       if (!panel.hidden) { ++requestId; ++searchId; setOpen(false); return; }
-      const mapSticker = selected || job.stickers?.find(sticker => sticker.terrain);
+      const mapSticker = selected || findMap(job);
       if (mapSticker) selectSticker(mapSticker);
       setOpen(true);
       refresh();

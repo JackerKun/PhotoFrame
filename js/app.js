@@ -21,6 +21,7 @@
     presets: [],
     zoom: 'fit',
     activeTab: 'presets',
+    layoutEditing: false,
     activeCategory: 'all',
     instantFormat: '',
     isRendering: false,
@@ -136,6 +137,7 @@
   // 初始化
   // ══════════════════════════════════════════════════════════════════════════
   let terrainEditor;
+  const editorUI = {};
 
   function init() {
     state.persistOriginals = Storage.getSettings().persistOriginals !== false;
@@ -148,16 +150,19 @@
     setupTabs();
     setupStickerLibrary();
     terrainEditor = TerrainMapEditor.setup({
-      activeJob, recordHistory, schedulePreview, showToast,
+      activeJob, showToast,
+      findMap: job => state.layoutEditing ? CreativeTools.currentMap() : job?.stickers?.find(sticker => sticker.terrain),
+      recordHistory: label => state.layoutEditing ? CreativeTools.rememberLayout() : recordHistory(label),
+      schedulePreview: () => state.layoutEditing ? CreativeTools.finishLayoutEdit() : schedulePreview(),
       selectSticker(sticker) {
-        state.selectedStickerId = sticker.id;
-        syncStickerInspector();
+        if (state.layoutEditing) terrainEditor.sync(sticker);
+        else editorUI.selectFrameLayer(sticker.id);
       },
       addMap(terrain) {
         addSticker({
           id: 'terrain-map', name: terrain.mode === 'city' ? '城市地图' : '山地地图', category: 'terrain-map', terrain,
           ratio: TerrainMap.RATIO, scale: .76,
-        }, { x: .5, y: .30 });
+        }, { y: .30 });
       },
       async getGPS(job) {
         await pendingPhotoImports.get(job);
@@ -168,7 +173,7 @@
     FontLibrary.populate(document.getElementById('font-title'), 'Songti SC');
     FontLibrary.populate(document.getElementById('font-subtitle'), 'system-ui');
     setupControlGroups();
-    setupHorizontalScrolling();
+    setupTooltips();
     setupBorderForm();
     setupExportControls();
     setupZoomControls();
@@ -191,11 +196,12 @@
     setupClearSession();   // 清空会话按钮
     setupProductivityControls();
     setupAccessibility();
-    CreativeTools.setup({ state, activeJob, activePreset, showToast, recordHistory,
+    CreativeTools.setup({ state, editorUI, activeJob, activePreset, showToast, recordHistory, historySnapshot, restoreHistory,
+      syncTerrain: sticker => terrainEditor.sync(sticker),
       merged(job) { return buildMergedPreset(state.presets.find(p => p.id === job.presetId) || activePreset(), job); },
       ready: () => Promise.all([sessionRestore, photoImportQueue]),
       refresh() { updateFilmstrip(); updateEmptyState(); if (activeJob()) { fillInfoForm(activeJob()); fillBorderForm(activePreset(), activeJob()); } schedulePreview(); },
-      selectJob, queuePhotoImport, save: scheduleSessionSave,
+      selectJob, queuePhotoImport, importFiles: handleFiles, save: scheduleSessionSave,
       async replaceProject(data) {
         clearTimeout(sessionSaveDebounce);
         await sessionSaveInFlight;
@@ -236,6 +242,7 @@
         await doSaveSession();
       },
     });
+    setupHorizontalScrolling();
     updateEmptyState();
     sessionRestore = initSession();
   }
@@ -267,7 +274,7 @@
     });
   }
 
-  async function handleFiles(files) {
+  async function handleFiles(files, { fillLayoutSlots = true } = {}) {
     const imageFiles = files.filter(f => f.type.startsWith('image/') || /\.(heic|heif|tiff?)$/i.test(f.name));
     if (!imageFiles.length) { showToast('未检测到图片文件', 'warn'); return; }
 
@@ -279,6 +286,7 @@
 
     const selectedPreset = activePreset();
     const instantPreset = !state.jobs.length && selectedPreset?.instantFormat ? selectedPreset.id : null;
+    const imported = [];
     for (const file of imageFiles) {
       const job = {
         id: uid(),
@@ -294,6 +302,7 @@
         status: 'idle',
       };
       state.jobs.push(job);
+      imported.push(job);
 
       // 持久化：先保存文件二进制
       if (state.persistOriginals) {
@@ -308,12 +317,14 @@
     if (!state.activeJobId) selectJob(state.jobs[0].id);
     else updateFilmstrip();
     updateEmptyState();
+    if (state.layoutEditing && fillLayoutSlots) CreativeTools.importLayoutPhotos(imported);
     if (truncated) showToast(`最多支持 ${MAX_PHOTOS} 张，已添加前 ${imageFiles.length} 张`, 'warn');
     else if (!window.matchMedia('(max-width: 768px)').matches) showToast(`已添加 ${imageFiles.length} 张照片`);
     if (state.jobs.length > 1) {
       document.getElementById('btn-sync-edits')?.classList.add('sync-attention');
       setTimeout(() => document.getElementById('btn-sync-edits')?.classList.remove('sync-attention'), 4500);
     }
+    return imported;
   }
 
   function closestPreset(ratio) {
@@ -339,7 +350,9 @@
         const thumb = ImageDecoder.downsample(image, 120).toDataURL('image/jpeg', 0.8);
         const exif = readExif ? await ExifReader.read(job.file) : job.exif;
         if (!state.jobs.includes(job)) return;
-        job.sourceRatio = image.naturalWidth / image.naturalHeight;
+        job.sourceWidth = image.naturalWidth;
+        job.sourceHeight = image.naturalHeight;
+        job.sourceRatio = job.sourceWidth / job.sourceHeight;
         job.presetId ??= closestPreset(job.sourceRatio)?.id;
         job.thumbUrl = thumb;
         job.exif = exif || {};
@@ -350,6 +363,7 @@
         if (!state.jobs.includes(job)) return;
         job.status = 'error';
         updateFilmstrip();
+        if (job === activeJob()) editorUI.refreshFrameLayers?.();
         showToast(`${job.file.name} 无法解码：${e.message}`, 'error');
       }
     });
@@ -446,9 +460,9 @@
     const bar = document.getElementById('filmstrip-bar');
     const toggle = document.getElementById('btn-mobile-filmstrip');
     const photoCount = state.jobs.length;
-    bar.hidden = !photoCount;
-    toggle.hidden = !photoCount;
-    if (!photoCount) {
+    bar.hidden = !photoCount || state.layoutEditing;
+    toggle.hidden = bar.hidden;
+    if (bar.hidden) {
       bar.classList.remove('is-expanded');
       toggle.setAttribute('aria-expanded', 'false');
     }
@@ -515,6 +529,7 @@
   }
 
   function selectJob(id) {
+    if (state.borderResizeMode && state.activeJobId !== id) exitBorderResizeMode();
     if (state.activeJobId !== id) CanvasRenderer.setLastLayout(null);
     state.activeJobId = id;
     state.selectedStickerId = null;
@@ -538,6 +553,7 @@
     }
     updateCropButton();
     syncStickerInspector();
+    if (!state.layoutEditing) editorUI.refreshFrameLayers?.();
     schedulePreview();
   }
 
@@ -792,6 +808,12 @@
   }
 
   function applyFilmStock(stock) {
+    if (state.layoutEditing) {
+      const target = CreativeTools.framePresetTarget();
+      if (!target) { showToast('先点选要套边框的照片图层。', 'warn'); return; }
+      if (target !== activeJob()) selectJob(target.id);
+      CreativeTools.usePhotoFrame(target.id);
+    }
     if (!activeJob()) { showToast('请先上传照片', 'warn'); return; }
     const current = activeFilmFrame();
     const preferred = document.getElementById('film-catalog-format').value || current?.format;
@@ -1212,15 +1234,16 @@
   }
 
   function selectPreset(id) {
+    const collageLayout = window.COLLAGE_LAYOUTS?.find(layout => layout.id === id);
+    if (collageLayout) { CollageFlow.open(collageLayout); return; }
+    if (state.layoutEditing) {
+      const target = CreativeTools.framePresetTarget();
+      if (!target) { showToast('先点选要套边框的照片图层。','warn'); return; }
+      if (target !== activeJob()) selectJob(target.id);
+    }
     if (id !== state.activePresetId || activeJob()?.preserveSourceRatio) recordHistory('选择预设');
     Storage.recordRecent(id);
-    // 拼图预设 → 进入拼图编辑器
-    const collageLayout = window.COLLAGE_LAYOUTS?.find(l => l.id === id);
-    if (collageLayout) {
-      CollageFlow.open(collageLayout);
-      return;
-    }
-
+    // 边框网格对当前选中的照片生效。
     // 若比例改变，清除旧的裁切数据
     const oldPreset = activePreset();
     state.activePresetId = id;
@@ -1243,6 +1266,7 @@
     const preset = activePreset();
     const job = activeJob();
     if (job) {
+      if (state.layoutEditing) CreativeTools.usePhotoFrame(job.id);
       job.presetId = id;
       job.preserveSourceRatio = Boolean(preset.border?.film);
       if (!job.preserveSourceRatio && job.cropRect) delete job.cropRect.useOwnRatio;
@@ -1253,7 +1277,7 @@
     }
 
     // Apply to all multi-selected jobs
-    if (state.selectedJobIds.size > 1) {
+    if (!state.layoutEditing && state.selectedJobIds.size > 1) {
       for (const jid of state.selectedJobIds) {
         if (jid === state.activeJobId) continue;
         const j = state.jobs.find(x => x.id === jid);
@@ -1277,19 +1301,518 @@
   // ══════════════════════════════════════════════════════════════════════════
   // Tabs
   // ══════════════════════════════════════════════════════════════════════════
-  function setupTabs() {
-    document.querySelectorAll('.panel-tab').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const tab = btn.dataset.tab;
-        state.activeTab = tab;
-        document.querySelectorAll('.panel-tab').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        document.querySelectorAll('.tab-content').forEach(c => c.hidden = true);
-        const el = document.getElementById(`tab-${tab}`);
-        if (el) el.hidden = false;
-        updateStickerTransformHandle();
+  function setupWorkspaceResizing(workspace) {
+    const panels = [
+      { id:'panel-left', handle:'library-resize', property:'--library-width', direction:1 },
+      { id:'frame-inspector', handle:'inspector-resize', property:'--properties-width', direction:-1 },
+    ];
+    const min = 190;
+    const maximum = () => Math.max(min, Math.min(540, Math.floor((workspace.clientWidth-300)/2)));
+    for (const {id,handle,property,direction} of panels) {
+      const panel = document.getElementById(id), grip = document.getElementById(handle);
+      const key = 'pf_workspace_width_' + id;
+      let drag = null;
+      function updateRange() {
+        grip.setAttribute('aria-valuemin',String(min));
+        grip.setAttribute('aria-valuemax',String(maximum()));
+        grip.setAttribute('aria-valuenow',String(Math.max(min,Math.round(panel.getBoundingClientRect().width))));
+      }
+      function setWidth(value, save = false) {
+        const width = Math.min(maximum(),Math.max(min,Math.round(value)));
+        workspace.style.setProperty(property,width+'px');
+        updateRange();
+        if (save) {
+          try { localStorage.setItem(key,String(width)); } catch { /* The editor also runs without storage. */ }
+        }
+      }
+      try {
+        const width = Number(localStorage.getItem(key));
+        if (width >= min) workspace.style.setProperty(property,width+'px');
+      } catch { /* Use the default width. */ }
+      grip.addEventListener('pointerdown',event => {
+        if (event.button !== 0) return;
+        drag = { x:event.clientX, width:panel.getBoundingClientRect().width };
+        grip.setPointerCapture(event.pointerId);
+        workspace.classList.add('is-resizing');
+        event.preventDefault();
       });
+      grip.addEventListener('pointermove',event => {
+        if (drag && grip.hasPointerCapture(event.pointerId)) setWidth(drag.width + direction * (event.clientX-drag.x));
+      });
+      grip.addEventListener('lostpointercapture',() => {
+        if (!drag) return;
+        setWidth(panel.getBoundingClientRect().width,true);
+        drag = null; workspace.classList.remove('is-resizing');
+      });
+      grip.addEventListener('keydown',event => {
+        const step = event.shiftKey ? 32 : 8;
+        const width = panel.getBoundingClientRect().width;
+        const next = { Home:min, End:maximum(), ArrowLeft:width-direction*step, ArrowRight:width+direction*step }[event.key];
+        if (next === undefined) return;
+        event.preventDefault(); setWidth(next,true);
+      });
+      grip.addEventListener('dblclick',() => {
+        workspace.style.removeProperty(property);
+        try { localStorage.removeItem(key); } catch { /* Nothing to restore. */ }
+        updateRange();
+      });
+      new ResizeObserver(updateRange).observe(panel);
+    }
+  }
+
+  function setupTabs() {
+    const desktop = matchMedia('(min-width: 769px)');
+    const left = document.getElementById('panel-left');
+    const workspace = left.closest('.workspace');
+    const inspector = document.getElementById('frame-inspector');
+    const body = document.getElementById('frame-inspector-body');
+    const title = document.getElementById('frame-inspector-title');
+    const summary = document.getElementById('frame-inspector-summary');
+    const disclosure = document.getElementById('btn-inspector-toggle');
+    const layerPanel = document.getElementById('editor-layers');
+    const layerRows = document.getElementById('editor-layer-rows');
+    const layerToggle = document.getElementById('btn-layers-toggle');
+    const libraryToggle = document.getElementById('btn-library-toggle');
+    const mobileLayerHost = document.getElementById('mobile-layer-host');
+    const photoProperties = document.getElementById('photo-properties');
+    const mobilePhotoHost = document.getElementById('mobile-photo-properties');
+    const photoEdges = document.getElementById('group-edges');
+    const borderDimensions = document.getElementById('group-dimensions');
+    const infoStyles = document.getElementById('info-styles');
+    const toolDock = document.getElementById('editor-tool-dock');
+    const toolbar = document.querySelector('.preview-toolbar');
+    const canvas = document.getElementById('canvas-preview');
+    const wrapper = document.getElementById('preview-wrapper');
+    const outline = document.getElementById('frame-layer-outline');
+    const tablist = left.querySelector('.panel-tabs');
+    const tabs = [...tablist.querySelectorAll('.panel-tab')];
+    const panes = [...left.querySelectorAll('.tab-content')];
+    const toolIds = ['btn-adjust-crop','btn-text-pos','btn-border-resize','frame-tools','layout-toolbar-tools','carousel-text'];
+    const mobileHistory = ['btn-mobile-undo','btn-mobile-redo'].map(id => {
+      const button = document.getElementById(id);
+      const placeholder = document.createComment('mobile history control');
+      button.before(placeholder);
+      return {button,placeholder};
     });
+    const layerIcons = {photo:'photos',caption:'edit-text',text:'edit-text',sticker:'layer-sticker',border:'layer-frame',shape:'layer-frame',collage:'photos',background:'layer-frame'};
+    const frameLayerPanes = {photo:'presets',border:'border',caption:'info',sticker:'stickers'};
+    const frameTitles = {photo:'照片属性',caption:'文字属性',border:'边框属性',sticker:'贴图属性'};
+    const selectionByPhoto = new Map();
+    let frameOutlineRequest = null;
+    let collapsed = false;
+    let layersCollapsed = false;
+    let layoutTitle = '画布属性';
+    let frameLayer = null, layerSignature = '';
+    let previousLayerSelection = null;
+    let singlePhotoContext = null;
+    setupWorkspaceResizing(workspace);
+    infoStyles.open = desktop.matches;
+
+    function setCollapsed(value) {
+      collapsed = value;
+      inspector.classList.toggle('is-collapsed',value);
+      body.hidden = value;
+      disclosure.setAttribute('aria-expanded',String(!value));
+      const label = value ? '展开属性栏' : '折叠属性栏';
+      disclosure.title = label;
+      disclosure.setAttribute('aria-label',label);
+      if (!value) revealLayerSelection();
+    }
+
+    function syncLayerVisibility() {
+      layerRows.hidden = desktop.matches && layersCollapsed;
+      layerToggle.setAttribute('aria-expanded',String(!layersCollapsed));
+      layerToggle.title = layersCollapsed ? '展开图层列表' : '折叠图层列表';
+    }
+    function revealLayerSelection() {
+      const row = layerRows.querySelector('[aria-pressed="true"]');
+      if (!row || !layerRows.clientHeight) return;
+      const list = layerRows.getBoundingClientRect(), selected = row.getBoundingClientRect();
+      if (selected.top < list.top) layerRows.scrollTop += selected.top-list.top;
+      else if (selected.bottom > list.bottom) layerRows.scrollTop += selected.bottom-list.bottom;
+    }
+    layerToggle.onclick = () => {
+      layersCollapsed = !layersCollapsed; syncLayerVisibility();
+      if (!layersCollapsed) revealLayerSelection();
+    };
+    function setLibraryCollapsed(closed) {
+      left.classList.toggle('is-collapsed',closed);
+      libraryToggle.setAttribute('aria-expanded',String(!closed));
+      const label = closed ? '展开预设栏' : '折叠预设栏';
+      libraryToggle.title = label; libraryToggle.setAttribute('aria-label',label);
+    }
+    libraryToggle.onclick = () => setLibraryCollapsed(!left.classList.contains('is-collapsed'));
+    const tabIcons = ['settings','info','layer-frame','layer-sticker','download'];
+    for (const [index,tab] of tabs.entries()) {
+      const label = tab.textContent.trim();
+      tab.title = label;
+      tab.setAttribute('aria-label',label);
+      tab.innerHTML = `<svg aria-hidden="true"><use href="#icon-${tabIcons[index]}"/></svg><span>${label}</span>`;
+    }
+
+    function frameLayerRows(job) {
+      if (!job) return [];
+      const preset = activePreset(), info = { ...preset?.infoBar,...job.infoOverrides };
+      const caption = CAPTIONS.map(name => String(info[name+'Text'] ?? CanvasRenderer.resolveTemplate(info[name+'Template'],job)).trim()).filter(Boolean).join(' / ');
+      const stickers = [...(job.stickers || [])].reverse().map(sticker => ({ key:sticker.id,type:'sticker',name:sticker.name || '贴图' }));
+      if (caption && info.enabled !== false && !preset?.border?.film) stickers.push({key:'caption',type:'caption',name:'照片文字',detail:caption});
+      return [...stickers,{key:'photo',type:'photo',name:'照片',detail:job.file.name},{key:'border',type:'border',name:'边框',detail:preset?.name}];
+    }
+
+    function renderFrameLayers() {
+      if (state.layoutEditing) return;
+      const job = activeJob(), rows = frameLayerRows(job);
+      const selected = state.activeTab === 'stickers' && state.selectedStickerId || selectionByPhoto.get(job?.id);
+      frameLayer = rows.find(layer => layer.key === selected) || rows.find(layer => layer.type === 'photo') || null;
+      if (desktop.matches && state.activeTab === 'presets') {
+        title.textContent = frameTitles[frameLayer?.type] || '属性';
+        summary.hidden = Boolean(frameLayer);
+      }
+      editorUI.renderLayerList(rows,frameLayer?.key,selectFrameLayer);
+      renderPhotoProperties(job);
+      scheduleFrameOutline();
+    }
+
+    function renderPhotoProperties(job) {
+      const isDesktop = desktop.matches;
+      const photoHost = isDesktop ? body : mobilePhotoHost;
+      if (photoProperties.parentElement !== photoHost) photoHost.append(photoProperties);
+      const visible = Boolean(job && frameLayer?.type === 'photo' &&
+        state.activeTab === (isDesktop ? 'presets' : 'layers'));
+      photoProperties.hidden = !visible;
+      if (visible && isDesktop) {
+        if (photoEdges.parentElement !== photoProperties) photoProperties.append(photoEdges);
+      } else if (photoEdges.parentElement !== borderDimensions.parentElement) borderDimensions.after(photoEdges);
+      if (!visible) return;
+      document.querySelector('#photo-property-actions [data-photo-tool="crop"]').disabled = job.status === 'error';
+      const dimensions = job.sourceWidth && job.sourceHeight
+        ? `${job.sourceWidth} × ${job.sourceHeight} px`
+        : job.status === 'error' ? '无法读取此照片' : '正在读取照片尺寸…';
+      const labels = {
+        'photo-property-name': job.file.name,
+        'photo-property-size': dimensions,
+        'photo-property-preset': activePreset()?.name || '—',
+        'photo-property-crop': job.cropRect ? '已调整裁切' : job.orientation ? '已调整方向' : '预设默认',
+      };
+      for (const [id, value] of Object.entries(labels)) {
+        const label = document.getElementById(id);
+        if (label.textContent !== value) label.textContent = value;
+      }
+      document.getElementById('photo-property-name').title = job.file.name;
+    }
+
+    function photoSelectionBounds(layout, job) {
+      const { bLeft: x, bTop: y, photoW: width, photoH: height } = layout;
+      const instant = job.borderOverrides?.instant ?? activePreset()?.border?.instant;
+      if (instant?.opening !== 'round') return { x, y, width, height };
+      const opening = InstantFrames.aperture(x, y, width, height);
+      return { x: opening.x - opening.radius, y: opening.y - opening.radius,
+        width: opening.radius * 2, height: opening.radius * 2, opening };
+    }
+
+    function scheduleFrameOutline() {
+      // A tab switch briefly closes the old sheet. Measure once the new sheet is in place,
+      // even when the two sheets have the same height and no resize event will fire.
+      if (frameOutlineRequest !== null) return;
+      frameOutlineRequest = requestAnimationFrame(() => {
+        frameOutlineRequest = null;
+        updateFrameOutline();
+      });
+    }
+
+    function updateFrameOutline() {
+      const layout = CanvasRenderer.getLastLayout(), type = frameLayer?.type;
+      const job = activeJob();
+      outline.hidden = true;
+      if (state.layoutEditing || !job || !layout || !type || type === 'sticker' ||
+          state.borderResizeMode || state.textPosMode || state.cropMode || state.collageMode) return;
+      const bounds = canvas.getBoundingClientRect(), stage = wrapper.getBoundingClientRect();
+      const scaleX = bounds.width / canvas.width, scaleY = bounds.height / canvas.height;
+      if (!scaleX || !scaleY) return;
+      const offsetX = bounds.left - stage.left + wrapper.scrollLeft;
+      const offsetY = bounds.top - stage.top + wrapper.scrollTop;
+      const text = type === 'caption' && layout.textBounds;
+      if (type === 'caption' && !text) return;
+      const area = text || (type === 'photo'
+        ? photoSelectionBounds(layout, job)
+        : {x:0,y:0,width:layout.canvasW,height:layout.canvasH});
+      const info = { ...activePreset()?.infoBar,...job.infoOverrides };
+      outline.style.left = offsetX + area.x * scaleX + 'px';
+      outline.style.top = offsetY + area.y * scaleY + 'px';
+      outline.style.width = area.width * scaleX + 'px';
+      outline.style.height = area.height * scaleY + 'px';
+      outline.style.borderRadius = area.opening ? '50%' : '2px';
+      outline.style.transformOrigin = text ? `${(text.pivotX-text.x)*scaleX}px ${(text.pivotY-text.y)*scaleY}px` : '';
+      outline.style.transform = text ? `rotate(${info.textRotation || 0}deg) scale(${info.textFlipX ? -1 : 1},${info.textFlipY ? -1 : 1})` : '';
+      outline.hidden = false;
+    }
+
+    function syncToolDock(split) {
+      const toolHost = split ? toolDock : toolbar;
+      for (const id of toolIds) {
+        const tool = document.getElementById(id);
+        if (!tool || tool.parentElement === toolHost) continue;
+        if (split) toolDock.append(tool);
+        else toolbar.insertBefore(tool,document.getElementById('preview-size-info'));
+      }
+    }
+
+    function sync() {
+      const split = desktop.matches;
+      const current = state.layoutEditing && state.activeTab === 'presets' && split ? 'layout' : state.activeTab;
+      inspector.hidden = !split;
+      const layerHost = split ? body : mobileLayerHost;
+      if (layerPanel.parentElement !== layerHost) {
+        layerHost.append(layerPanel);
+      }
+      syncLayerVisibility();
+      if (tablist.parentElement !== (split ? body : left)) {
+        if (split) toolDock.after(tablist);
+        else left.insertBefore(tablist,document.getElementById('tab-presets'));
+      }
+      syncToolDock(split);
+      tabs[0].querySelector('span').textContent = split ? '属性' : '预设';
+      tabs[0].title = split ? '当前元素属性' : '预设';
+      tabs[0].setAttribute('aria-label',split ? '属性' : '预设');
+      tabs[0].setAttribute('aria-controls',split ? 'frame-inspector-body' : 'tab-presets');
+      for (const tab of tabs) {
+        const active = tab.dataset.tab === (current === 'layout' ? 'presets' : current);
+        tab.classList.toggle('active',active);
+        tab.setAttribute('aria-selected',String(active));
+      }
+      for (const pane of panes) {
+        const preset = pane.id === 'tab-presets';
+        const parent = split && !preset ? body : left;
+        if (pane.parentElement !== parent) parent.append(pane);
+        pane.hidden = pane.id !== `tab-${current}` && !(split && preset);
+      }
+      if (state.layoutEditing) { renderPhotoProperties(null); CreativeTools.refreshLayerList(); }
+      else renderFrameLayers();
+      if (split && body.lastElementChild !== layerPanel) body.append(layerPanel);
+      const tab = tabs.find(button => button.dataset.tab === current);
+      title.textContent = current === 'layout' ? layoutTitle
+        : current === 'presets' ? frameTitles[frameLayer?.type] || '属性'
+        : current === 'info' && frameLayer?.type === 'caption' ? '文字属性'
+        : current === 'stickers' && frameLayer?.type === 'sticker' ? '贴图属性'
+        : tab?.textContent || '属性';
+      summary.hidden = current !== 'presets' || Boolean(frameLayer);
+      updateStickerTransformHandle();
+    }
+
+    function openDock(pane, navPanel, label) {
+      if (desktop.matches) return;
+      const button = document.querySelector(`.mobile-nav-tab[data-panel="${navPanel}"]`);
+      if (state.activeTab === pane && left.classList.contains('mobile-open') && button?.getAttribute('aria-expanded') === 'true') return;
+      closeMobilePanel();
+      state.activeTab = pane;
+      sync();
+      positionMobilePanel(pane === 'layout' || pane === 'layers' ? 'info' : navPanel,Boolean(activeJob() || state.layoutEditing || pane === 'presets' || pane === 'layers'));
+      document.getElementById('mobile-sheet-title').textContent = label;
+      document.getElementById('btn-mobile-export-single').hidden = navPanel !== 'export';
+      left.classList.add('mobile-open');
+      if (pane === 'layers') revealLayerSelection();
+      for (const navButton of document.querySelectorAll('.mobile-nav-tab')) {
+        navButton.classList.toggle('active',navButton === button);
+        navButton.setAttribute('aria-expanded',String(navButton === button));
+      }
+    }
+
+    function selectFrameLayer(key, fromList = true) {
+      const job = activeJob(), layer = frameLayerRows(job).find(row => row.key === key);
+      if (!job || !layer) return;
+      if (layer.type !== 'border' && state.borderResizeMode) {
+        exitBorderResizeMode();
+        const quick = document.getElementById('mobile-live-adjustment');
+        if (!quick.hidden && quick.dataset.mode === 'border') closeMobilePanel();
+      }
+      frameLayer = layer;
+      selectionByPhoto.set(job.id,layer.key);
+      state.selectedStickerId = layer.type === 'sticker' ? layer.key : null;
+      const pane = frameLayerPanes[layer.type];
+      if (desktop.matches) {
+        setCollapsed(false);
+        state.activeTab = pane;
+      } else if (fromList && layer.type !== 'photo') openDock(pane,pane === 'info' ? 'info' : pane,pane === 'info' ? '照片文字' : layer.name);
+      if (layer.type === 'border') { borderDimensions.open = true; enterBorderResizeMode(); }
+      sync();
+      syncStickerInspector();
+      if (layer.type === 'sticker' && !selectedSticker()?.terrain) document.getElementById('tab-stickers').scrollTop = 0;
+      updateHistoryButtons();
+    }
+
+    for (const btn of tabs) btn.addEventListener('click', () => {
+      if (btn.dataset.tab === 'border' && state.layoutEditing) {
+        if (!enterBorderResizeMode()) return;
+        state.activeTab = 'border';
+        borderDimensions.open = true;
+        sync(); updateHistoryButtons();
+        return;
+      }
+      if (btn.dataset.tab === 'border' && activeJob()) {
+        state.activeTab = 'border';
+        selectFrameLayer('border',false);
+        return;
+      }
+      if (state.borderResizeMode) exitBorderResizeMode();
+      if (btn.dataset.tab === 'presets' && desktop.matches) {
+        state.activeTab = state.layoutEditing ? 'layout' : frameLayerPanes[frameLayer?.type] || 'presets';
+      } else state.activeTab = btn.dataset.tab;
+      sync(); updateHistoryButtons();
+    });
+    disclosure.onclick = () => setCollapsed(!collapsed);
+
+    editorUI.renderLayerList = (rows,selected,onSelect) => {
+      const signature = JSON.stringify([rows,selected]);
+      if (signature === layerSignature) return;
+      layerSignature = signature;
+      document.getElementById('editor-layer-count').textContent = String(rows.length);
+      layerRows.classList.toggle('is-empty',rows.length === 0);
+      const focused = layerRows.contains(document.activeElement) ? document.activeElement.dataset.layerKey : null;
+      layerRows.replaceChildren(...rows.map(layer => {
+        const button = document.createElement('button');
+        button.className = 'editor-layer-row'; button.type = 'button'; button.dataset.layerKey = layer.key;
+        button.setAttribute('aria-pressed',String(layer.key === selected));
+        const icon = document.createElementNS('http://www.w3.org/2000/svg','svg');
+        icon.setAttribute('aria-hidden','true');
+        const use = document.createElementNS('http://www.w3.org/2000/svg','use');
+        use.setAttribute('href','#icon-' + (layerIcons[layer.type] || 'layer-frame'));
+        icon.append(use);
+        const label = document.createElement('span');
+        label.className = 'editor-layer-label'; label.textContent = layer.name;
+        if (layer.detail && layer.detail !== layer.name) {
+          const detail = document.createElement('small');
+          detail.textContent = layer.detail; label.append(detail);
+        }
+        button.title = layer.detail && layer.detail !== layer.name ? `${layer.name} · ${layer.detail}` : layer.name;
+        button.append(icon,label);
+        button.onclick = () => onSelect(layer.key);
+        return button;
+      }));
+      if (!rows.length) {
+        const empty = document.createElement('p');
+        empty.textContent = '导入照片或添加文字后，图层会显示在这里。';
+        layerRows.append(empty);
+      }
+      if (focused) [...layerRows.children].find(row => row.dataset.layerKey === focused)?.focus({ preventScroll:true });
+      if (selected !== previousLayerSelection) {
+        previousLayerSelection = selected;
+        revealLayerSelection();
+      }
+    };
+    editorUI.refreshFrameLayers = renderFrameLayers;
+    editorUI.refreshFrameOutline = scheduleFrameOutline;
+    editorUI.selectFrameLayer = selectFrameLayer;
+    editorUI.showStickerLibrary = () => {
+      if (desktop.matches) tabs.find(tab => tab.dataset.tab === 'stickers').click();
+      else openDock('stickers','stickers','贴图');
+    };
+
+    editorUI.showLayers = () => openDock('layers','layers','图层');
+    for (const button of photoProperties.querySelectorAll('[data-photo-tool]')) {
+      button.onclick = () => editorUI.openPhotoTools(button.dataset.photoTool);
+    }
+    editorUI.setLayoutTitle = value => {
+      layoutTitle = value;
+      if (desktop.matches && ['layout','presets'].includes(state.activeTab)) title.textContent = value;
+      if (!desktop.matches && state.activeTab === 'layout') document.getElementById('mobile-sheet-title').textContent = value;
+    };
+    editorUI.showPresets = () => desktop.matches ? setLibraryCollapsed(false) : openDock('presets','presets','预设');
+    editorUI.finishFrameEditing = exitBorderResizeMode;
+    editorUI.inspectLayout = ({mobile = true} = {}) => {
+      if (state.borderResizeMode) exitBorderResizeMode();
+      if (!desktop.matches) {
+        if (mobile) openDock('layout','info',layoutTitle);
+      } else {
+        state.activeTab = 'layout'; setCollapsed(false); sync(); updateHistoryButtons();
+      }
+    };
+    editorUI.openPhotoTools = panel => {
+      if (panel === 'crop') { enterCropMode(); return; }
+      const jumpToDimensions = panel === 'dimensions';
+      if (jumpToDimensions) panel = 'border';
+      if (desktop.matches) {
+        setCollapsed(false);
+        tabs.find(tab => tab.dataset.tab === panel).click();
+      } else {
+        if (panel === 'border') {
+          if (state.layoutEditing) { if (!enterBorderResizeMode()) return; }
+          else selectFrameLayer('border',false);
+        }
+        openDock(panel,panel,panel === 'border' ? '边框' : '照片信息');
+      }
+      if (jumpToDimensions) {
+        borderDimensions.open = true;
+        borderDimensions.scrollIntoView({block:'start',inline:'nearest'});
+      }
+    };
+    editorUI.setLayout = active => {
+      if (active === state.layoutEditing) return;
+      if (active) singlePhotoContext = { id: state.activeJobId, tab: state.activeTab };
+      if (state.borderResizeMode) exitBorderResizeMode();
+      if (state.textPosMode) exitTextPosMode();
+      if (state.cropMode) exitCropMode(false);
+      hideOriginal();
+      state.layoutEditing = active;
+      if (active && desktop.matches) state.activeTab = 'layout';
+      if (!active) {
+        state.activeTab = singlePhotoContext?.tab || 'presets';
+        const previousId = singlePhotoContext?.id;
+        if (previousId !== state.activeJobId && state.jobs.some(job => job.id === previousId)) selectJob(previousId);
+        singlePhotoContext = null;
+        syncStickerInspector();
+      }
+      workspace.classList.toggle('layout-editing',active);
+      updateFilmstrip();
+      outline.hidden = true;
+      for (const {button,placeholder} of mobileHistory) {
+        if (active) document.getElementById('layout-mobile-history').append(button);
+        else placeholder.after(button);
+      }
+      for (const id of ['layout-toolbar-tools','layout-page-controls','layout-output-tools']) document.getElementById(id).hidden = !active;
+      document.getElementById('mobile-info-label').textContent = active ? '属性' : '信息';
+      const exportLabel = active ? '保存当前页' : '保存当前照片';
+      const save = document.getElementById('btn-export-single');
+      save.setAttribute('aria-label',exportLabel); save.title = exportLabel; save.dataset.tooltip = exportLabel;
+      for (const id of SINGLE_EXPORT_TEXT_BUTTONS) document.getElementById(id).textContent = exportLabel;
+      if (!active) closeMobilePanel();
+      updateEmptyState(); sync(); updateHistoryButtons();
+      setZoom('fit');
+      if (!active) schedulePreview();
+    };
+    editorUI.syncPan = updatePanAvailability;
+    editorUI.syncHistory = updateHistoryButtons;
+
+    function selectAtCanvasPoint(event) {
+      const job = activeJob();
+      if (!job || state.layoutEditing || state.textPosMode || state.cropMode || state.collageMode ||
+          (!state.borderResizeMode && wrapper.classList.contains('is-pannable'))) return;
+      const layout = CanvasRenderer.getLastLayout(), bounds = canvas.getBoundingClientRect();
+      if (!layout || !bounds.width || !bounds.height) return;
+      const x = (event.clientX-bounds.left)*canvas.width/bounds.width, y = (event.clientY-bounds.top)*canvas.height/bounds.height;
+      const sticker = hitCanvasSticker(job,layout,x,y);
+      if (sticker) { selectFrameLayer(sticker.id); return; }
+      const text = layout.textBounds;
+      const info = { ...activePreset()?.infoBar,...job.infoOverrides };
+      const rotation = -(info.textRotation || 0) * Math.PI / 180;
+      const dx = text ? x-text.pivotX : 0, dy = text ? y-text.pivotY : 0;
+      const textX = text ? text.pivotX + (dx*Math.cos(rotation)-dy*Math.sin(rotation)) * (info.textFlipX ? -1 : 1) : x;
+      const textY = text ? text.pivotY + (dx*Math.sin(rotation)+dy*Math.cos(rotation)) * (info.textFlipY ? -1 : 1) : y;
+      const hitText = text && textX >= text.x && textX <= text.x+text.width && textY >= text.y && textY <= text.y+text.height;
+      const photo = photoSelectionBounds(layout, job);
+      const hitPhoto = photo.opening
+        ? Math.hypot(x-photo.opening.x,y-photo.opening.y) <= photo.opening.radius
+        : x >= photo.x && x <= photo.x+photo.width && y >= photo.y && y <= photo.y+photo.height;
+      selectFrameLayer(hitText ? 'caption' : hitPhoto ? 'photo' : 'border',desktop.matches);
+    }
+    canvas.addEventListener('click',selectAtCanvasPoint);
+    editorUI.selectAtCanvasPoint = selectAtCanvasPoint;
+    const outlineObserver = new ResizeObserver(updateFrameOutline);
+    outlineObserver.observe(wrapper); outlineObserver.observe(canvas);
+    wrapper.addEventListener('scroll',updateFrameOutline,{passive:true});
+    const onViewportChange = () => { infoStyles.open = desktop.matches; sync(); };
+    if (desktop.addEventListener) desktop.addEventListener('change',onViewportChange);
+    else desktop.addListener(onViewportChange);
+    sync();
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -1417,7 +1940,9 @@
   }
 
   function setupControlGroups() {
-    const groups = [...document.querySelectorAll('#tab-border > .control-group')];
+    const border = [...document.querySelectorAll('#tab-border > .control-group')];
+    const typography = [...document.querySelectorAll('#info-styles-body > .control-group')];
+    const groups = [...border,...typography];
     const saved = Storage.getSettings().controlGroups || {};
     groups.forEach(group => {
       if (typeof saved[group.id] === 'boolean') group.open = saved[group.id];
@@ -1425,10 +1950,14 @@
         Storage.setSetting('controlGroups', Object.fromEntries(groups.map(item => [item.id, item.open])));
       });
     });
-    document.getElementById('btn-expand-groups').addEventListener('click', () => groups.forEach(group => { group.open = true; }));
-    document.getElementById('btn-collapse-groups').addEventListener('click', () => groups.forEach(group => { group.open = false; }));
-    document.getElementById('tab-border').addEventListener('input', () => queueMicrotask(updateControlGroupSummaries));
-    document.getElementById('tab-border').addEventListener('change', () => queueMicrotask(updateControlGroupSummaries));
+    for (const [name, controls] of [['groups',border],['info-groups',typography]]) {
+      document.getElementById('btn-expand-' + name).onclick = () => controls.forEach(group => { group.open = true; });
+      document.getElementById('btn-collapse-' + name).onclick = () => controls.forEach(group => { group.open = false; });
+    }
+    for (const id of ['tab-border','tab-info','photo-properties']) {
+      const pane = document.getElementById(id);
+      for (const type of ['input','change']) pane.addEventListener(type, () => queueMicrotask(updateControlGroupSummaries));
+    }
     updateControlGroupSummaries();
   }
 
@@ -1451,23 +1980,112 @@
     });
   }
 
+  function setupTooltips() {
+    const selector = '[data-tooltip], button[title], summary[title], label[title], [role="separator"][title]';
+    const tip = document.createElement('div');
+    tip.id = 'workspace-tooltip'; tip.className = 'workspace-tooltip'; tip.setAttribute('role','tooltip');
+    tip.hidden = true;
+    let active = null, timer = null;
+
+    function hide() {
+      clearTimeout(timer);
+      tip.hidden = true;
+      if (!active) return;
+      const { control, title } = active;
+      if (title && control.getAttribute('title') === '') control.setAttribute('title',title);
+      const description = (control.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && id !== tip.id);
+      if (description.length) control.setAttribute('aria-describedby',description.join(' '));
+      else control.removeAttribute('aria-describedby');
+      active = null;
+    }
+
+    function show(control, delay) {
+      if (active?.control === control) return;
+      hide();
+      const title = control.getAttribute('title');
+      const message = title || control.dataset.tooltip;
+      if (!message) return;
+      if (title) control.setAttribute('title','');
+      active = { control, title };
+      timer = setTimeout(() => {
+        if (!control.isConnected || !control.getClientRects().length) { hide(); return; }
+        const host = control.closest('dialog[open]') || document.body;
+        if (tip.parentElement !== host) host.append(tip);
+        tip.textContent = message;
+        tip.hidden = false;
+        const box = control.getBoundingClientRect(), size = tip.getBoundingClientRect();
+        const left = Math.max(8,Math.min(window.innerWidth-size.width-8,box.left+(box.width-size.width)/2));
+        const above = box.top >= size.height+14;
+        tip.style.left = `${left}px`;
+        tip.style.top = `${above ? box.top-size.height-7 : box.bottom+7}px`;
+        const description = control.getAttribute('aria-describedby');
+        control.setAttribute('aria-describedby',description ? description+' '+tip.id : tip.id);
+      },delay);
+    }
+
+    document.addEventListener('pointerover',event => {
+      if (event.pointerType === 'touch') return;
+      const control = event.target.closest?.(selector);
+      if (control && !control.contains(event.relatedTarget)) show(control,100);
+    });
+    document.addEventListener('pointerout',event => {
+      const control = active?.control;
+      if (control?.contains(event.target) && !control.contains(event.relatedTarget)) hide();
+    });
+    document.addEventListener('focusin',event => {
+      if (event.target.matches?.(':focus-visible')) {
+        const control = event.target.closest(selector);
+        if (control) show(control,0);
+      }
+    });
+    document.addEventListener('focusout',event => { if (active?.control.contains(event.target)) hide(); });
+    document.addEventListener('pointerdown',hide,true);
+    document.addEventListener('scroll',hide,{capture:true,passive:true});
+    document.addEventListener('keydown',event => { if (event.key === 'Escape') hide(); });
+    window.addEventListener('resize',hide);
+  }
+
   function setupHorizontalScrolling() {
-    document.querySelectorAll('.sticker-categories, .sticker-tags, #filmstrip, .preview-toolbar, .panel-tabs').forEach(element => {
+    document.addEventListener('wheel',event => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+          Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      for (let strip = event.target; strip instanceof Element; strip = strip.parentElement) {
+        const limit = strip.scrollWidth-strip.clientWidth;
+        if (limit <= 1) continue;
+        const style = getComputedStyle(strip);
+        if (!['auto','scroll'].includes(style.overflowX)) continue;
+        if (['auto','scroll'].includes(style.overflowY) && strip.scrollHeight > strip.clientHeight+1) return;
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+        const delta = style.scrollSnapType.includes('mandatory')
+          ? Math.sign(event.deltaY) * strip.clientWidth : event.deltaY * unit;
+        const next = Math.min(limit,Math.max(0,strip.scrollLeft + delta));
+        if (Math.abs(next-strip.scrollLeft) < 1) return;
+        event.preventDefault(); strip.scrollLeft = next;
+        return;
+      }
+    },{passive:false});
+    document.querySelectorAll('.sticker-categories, .sticker-tags, #filmstrip, .preview-toolbar, .catalog-filters, #template-browser-category').forEach(element => {
       if (element.id !== 'filmstrip') {
         const shell = document.createElement('div');
         shell.className = 'horizontal-browser';
+        if (element.matches('.catalog-filters, #template-browser-category')) shell.classList.add('catalog-browser');
         if (element.classList.contains('preview-toolbar')) shell.classList.add('toolbar-browser');
         if (element.classList.contains('sticker-categories') || element.classList.contains('sticker-tags')) shell.classList.add('sticker-browser');
         element.before(shell);
         shell.appendChild(element);
-        const label = element.id === 'sticker-categories' ? '贴图分类' : element.id === 'sticker-tags' ? '贴图标签' : element.classList.contains('panel-tabs') ? '编辑工具' : '预览工具';
+        const label = element.getAttribute('aria-label') || {
+          'sticker-categories': '贴图分类', 'sticker-tags': '贴图标签',
+        }[element.id] || '预览工具';
         const arrows = [-1, 1].map(direction => {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = `horizontal-arrow ${direction < 0 ? 'previous' : 'next'}`;
           button.textContent = direction < 0 ? '‹' : '›';
           button.setAttribute('aria-label', `${label}向${direction < 0 ? '左' : '右'}滚动`);
-          button.addEventListener('click', () => element.scrollBy({ left: direction * Math.max(100, element.clientWidth * .65), behavior: 'smooth' }));
+          button.addEventListener('click', () => element.scrollBy({
+            left: direction * Math.max(100, element.clientWidth * .65),
+            behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+          }));
           shell.appendChild(button);
           return button;
         });
@@ -1484,7 +2102,7 @@
         const revealActive = () => {
           cancelAnimationFrame(frame);
           frame = requestAnimationFrame(() => {
-            const active = element.querySelector('.active, [aria-selected="true"]');
+            const active = element.querySelector('.active, [aria-selected="true"], [aria-pressed="true"]');
             if (active && element.clientWidth) {
               const box = active.getBoundingClientRect();
               const viewport = element.getBoundingClientRect();
@@ -1496,7 +2114,7 @@
           });
         };
         new ResizeObserver(update).observe(element);
-        new MutationObserver(revealActive).observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-selected'] });
+        new MutationObserver(revealActive).observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-selected', 'aria-pressed'] });
         element.addEventListener('scroll', update, { passive: true });
         element.addEventListener('focusin', event => {
           const target = event.target;
@@ -1520,15 +2138,6 @@
         update();
       }
 
-      element.addEventListener('wheel', event => {
-        // Keep native sideways gestures and Ctrl+wheel browser zoom intact.
-        if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY || element.scrollWidth <= element.clientWidth) return;
-        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientWidth : 1;
-        const next = Math.max(0, Math.min(element.scrollWidth - element.clientWidth, element.scrollLeft + event.deltaY * unit));
-        if (Math.abs(next - element.scrollLeft) < 1) return;
-        event.preventDefault();
-        element.scrollLeft = next;
-      }, { passive: false });
       if (!element.hasAttribute('tabindex')) element.tabIndex = 0;
       element.addEventListener('keydown', event => {
         if (event.target !== element || !['ArrowLeft', 'ArrowRight'].includes(event.key) || element.id === 'filmstrip') return;
@@ -1657,10 +2266,12 @@
     // 对齐
     document.querySelectorAll('.align-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.align-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
         const job = activeJob();
-        if (job) { job.infoOverrides.textAlign = btn.dataset.align; schedulePreview(); }
+        if (!job || btn.getAttribute('aria-pressed') === 'true') return;
+        recordHistory('文字对齐');
+        job.infoOverrides.textAlign = btn.dataset.align;
+        syncCaptionAlignment(btn.dataset.align);
+        schedulePreview();
       });
     });
 
@@ -1959,9 +2570,7 @@
     const fc = document.getElementById('font-color');
     if (fc) fc.value = info.fontColor || '#1A1A1A';
 
-    document.querySelectorAll('.align-btn').forEach(b => {
-      b.classList.toggle('active', b.dataset.align === (info.textAlign || 'center'));
-    });
+    syncCaptionAlignment(info.textAlign || 'center');
 
     const it = document.getElementById('info-toggle');
     if (it) it.checked = info.enabled !== false;
@@ -1987,6 +2596,14 @@
     rebuildExtraLinesList(job);
     updateControlGroupSummaries();
     syncMobileQuickSlider();
+  }
+
+  function syncCaptionAlignment(value) {
+    document.querySelectorAll('.align-btn').forEach(button => {
+      const active = button.dataset.align === value;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
   }
 
   function applyBorderOverride(key, val) {
@@ -2082,7 +2699,10 @@
     if (btnSingle) btnSingle.addEventListener('click', doExportSingle);
 
     const btnBatch = document.getElementById('btn-export-batch');
-    if (btnBatch) btnBatch.addEventListener('click', doExportBatch);
+    if (btnBatch) btnBatch.addEventListener('click', () => {
+      if (state.layoutEditing) CreativeTools.exportLayout('zip');
+      else doExportBatch();
+    });
   }
 
   function syncExportControlsFromPreset(preset) {
@@ -2100,6 +2720,7 @@
   }
 
   async function doExportSingle() {
+    if (state.layoutEditing) return CreativeTools.exportLayout('jpg');
     const job = activeJob();
     if (!job) { showToast('请先上传照片', 'warn'); return; }
     const btn = document.getElementById('btn-export-single');
@@ -2356,8 +2977,11 @@
     scheduleSessionSave();
   }
 
+  function showingLayoutCanvas() { return state.layoutEditing && !state.borderResizeMode; }
+
   async function renderPreview() {
     _previewQueued = false;
+    if (showingLayoutCanvas()) { CreativeTools.refreshLayoutPhotos(); return; }
     const generation = ++_previewGeneration;
     const job = activeJob();
     if (!job) return;
@@ -2368,15 +2992,16 @@
 
     try {
       await pendingPhotoImports.get(job);
-      if (generation !== _previewGeneration || job !== activeJob()) return;
+      if (generation !== _previewGeneration || job !== activeJob() || showingLayoutCanvas()) return;
       if (job.status === 'error') { clearPreview(); return; }
       const mergedPreset = buildMergedPreset(activePreset(), job);
       if (!mergedPreset) return;
       const { canvas, layout, outputLayout } = await CanvasRenderer.renderPreview(job.file, mergedPreset, job, 1400);
-      if (generation !== _previewGeneration || job !== activeJob()) return;
+      if (generation !== _previewGeneration || job !== activeJob() || showingLayoutCanvas()) return;
       CanvasRenderer.setLastLayout(layout);
       displayPreview(canvas);
       updateSizeInfo(canvas, outputLayout);
+      editorUI.refreshFrameLayers?.();
       updateTextPosHandle();   // 文字位置句柄跟随重渲染更新
       updateStickerTransformHandle();
       // 等浏览器 layout 完成后再定位边框句柄，确保 getBoundingClientRect 是最新值
@@ -2403,10 +3028,11 @@
         const job = activeJob();
         const preset = activePreset();
         if (!job || !preset || !_borderDragState) break;
+        const drag = _borderDragState;
         const mergedPreset = buildMergedPreset(preset, job);
         // 拖动中使用较轻的工作预览；松手后 renderPreview 会恢复 1400px 精细预览。
         const { canvas, layout, outputLayout } = await CanvasRenderer.renderPreview(job.file, mergedPreset, job, 1000);
-        if (!_borderDragState || job !== activeJob()) continue;
+        if (drag !== _borderDragState || job !== activeJob()) continue;
         CanvasRenderer.setLastLayout(layout);
         displayPreview(canvas);
         updateSizeInfo(canvas, outputLayout);
@@ -2477,14 +3103,26 @@
     document.getElementById('btn-zoom-out')?.addEventListener('click', () => changeZoom(-0.2));
     document.getElementById('btn-zoom-fit')?.addEventListener('click', () => setZoom('fit'));
     document.getElementById('btn-pan')?.addEventListener('click', () => {
-      state.panEnabled = !state.panEnabled;
-      updatePanAvailability();
+      if (showingLayoutCanvas()) {
+        const pan = document.getElementById('carousel-pan');
+        pan.checked = !pan.checked; pan.dispatchEvent(new Event('change'));
+      } else {
+        state.panEnabled = !state.panEnabled;
+        updatePanAvailability();
+      }
     });
 
     // Scroll-wheel zoom on the preview wrapper. Border handles and the photo mover
     // live in a fixed sibling overlay, so the same handler must be attached there too.
     const wrapper = document.getElementById('preview-wrapper');
     const handlePreviewWheel = e => {
+      if (showingLayoutCanvas()) {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          setZoom(Math.max(.2,Math.min(4,(Number(state.zoom) || 1) * (e.deltaY < 0 ? 1.1 : 1/1.1))));
+        }
+        return;
+      }
       e.preventDefault();
       const canvas = document.getElementById('canvas-preview');
       const delta = e.deltaY < 0 ? 1.1 : 1 / 1.1;
@@ -2537,16 +3175,10 @@
           e.preventDefault();
           e.stopPropagation();
           stopPan(false);
+          if (_borderDragState) finishBorderDrag();
           touchPointers.forEach((_, pointerId) => wrapper.setPointerCapture?.(pointerId));
-          if (_borderDragState) {
-            _borderDragState = null;
-            document.body.classList.remove('border-frame-dragging');
-            borderOverlay?.querySelectorAll('.dragging').forEach(element => element.classList.remove('dragging'));
-            const preview = document.getElementById('canvas-preview');
-            if (preview) preview.style.transform = '';
-          }
           const canvas = document.getElementById('canvas-preview');
-          const currentZoom = state.zoom === 'fit' && canvas?.width > 1
+          const currentZoom = showingLayoutCanvas() ? Number(state.zoom) || 1 : state.zoom === 'fit' && canvas?.width > 1
             ? canvas.getBoundingClientRect().width / canvas.width
             : Number(state.zoom) || 1;
           pinchState = { distance: Math.max(1, pointerDistance()), zoom: currentZoom };
@@ -2614,7 +3246,7 @@
   function setupMobileGestureIsolation() {
     const touchLayout = window.matchMedia('(max-width: 768px), (any-pointer: coarse)');
     const previewSurface = '#preview-wrapper, #border-resize-overlay';
-    const editorSurface = 'button, input, select, textarea, summary, [role="button"], #crop-overlay, #collage-canvas, #carousel-canvas';
+    const editorSurface = 'button, input, select, textarea, summary, [role="button"], #crop-overlay, #collage-canvas';
     // WebKit can start a native page zoom even if the active tool handles pointer events.
     const preventEditorZoom = event => {
       if (event.target.closest?.(previewSurface) || (touchLayout.matches && event.target.closest?.(editorSurface))) {
@@ -2630,13 +3262,14 @@
     const wrapper = document.getElementById('preview-wrapper');
     const button = document.getElementById('btn-pan');
     if (!wrapper) return;
-    const canPan = state.zoom !== 'fit' &&
+    const canPan = (state.zoom !== 'fit' || showingLayoutCanvas()) &&
       (wrapper.scrollWidth > wrapper.clientWidth + 2 || wrapper.scrollHeight > wrapper.clientHeight + 2);
-    wrapper.classList.toggle('is-pannable', canPan && state.panEnabled);
+    const panEnabled = showingLayoutCanvas() ? Boolean(document.getElementById('carousel-pan')?.checked) : state.panEnabled;
+    wrapper.classList.toggle('is-pannable', canPan && panEnabled);
     if (button) {
       button.disabled = !canPan;
-      button.classList.toggle('active', canPan && state.panEnabled);
-      button.setAttribute('aria-pressed', String(canPan && state.panEnabled));
+      button.classList.toggle('active', canPan && panEnabled);
+      button.setAttribute('aria-pressed', String(canPan && panEnabled));
     }
   }
 
@@ -2652,7 +3285,8 @@
     if (label) label.textContent = displayValue;
     const wrapper = document.getElementById('preview-wrapper');
     const canvas  = document.getElementById('canvas-preview');
-    if (wrapper && canvas) applyZoom(wrapper, canvas);
+    if (showingLayoutCanvas()) CreativeTools.renderLayout();
+    else if (wrapper && canvas) applyZoom(wrapper, canvas);
   }
 
   function applyZoom(wrapper, canvas) {
@@ -2679,6 +3313,7 @@
     }
 
     requestAnimationFrame(() => {
+      if (showingLayoutCanvas()) return;
       if (state.zoom === 'fit') {
         wrapper.scrollLeft = 0;
         wrapper.scrollTop = 0;
@@ -2800,6 +3435,7 @@
       if (quick.dataset.mode === 'text' && state.textPosMode) exitTextPosMode();
     }
     document.querySelectorAll('.mobile-nav-tab').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+    scheduleBorderOverlaySync();
   }
 
   function positionMobilePanel(panel, docked) {
@@ -2893,10 +3529,13 @@
     function openPanel(btn, docked, keyboard) {
       closeMobilePanel();
       const panel = btn.dataset.panel;
+      if (panel === 'layers') { editorUI.showLayers(); return; }
+      if (panel === 'info' && state.layoutEditing) { editorUI.inspectLayout(); return; }
       document.querySelector(`.panel-tab[data-tab="${map[panel]}"]`).click();
+      if (panel === 'border' && state.layoutEditing && !state.borderResizeMode) return;
       title.textContent = btn.textContent.trim();
       saveButton.hidden = panel !== 'export';
-      const presetStrip = positionMobilePanel(panel, docked);
+      const presetStrip = positionMobilePanel(panel, docked || state.layoutEditing);
       setPresetToolsExpanded(false);
       panelEl.classList.add('mobile-open');
       setActiveTab(btn);
@@ -2925,8 +3564,8 @@
           closeMobilePanel();
           return;
         }
-        if (btn === borderTab && activeJob()) {
-          if (state.borderResizeMode) exitBorderResizeMode();
+        if (btn === borderTab && activeJob() && !state.layoutEditing) {
+          editorUI.selectFrameLayer('border',false);
           showMobileQuickAdjustment('border');
           setActiveTab(btn);
           if (event.detail === 0) range.focus({ preventScroll: true });
@@ -2974,6 +3613,7 @@
     });
     document.getElementById('btn-mobile-live-done').addEventListener('click', () => {
       const trigger = quick.dataset.mode === 'border' ? borderTab : document.getElementById('btn-text-pos');
+      if (quick.dataset.mode === 'border' && state.borderResizeMode) exitBorderResizeMode();
       closeMobilePanel();
       trigger.focus({ preventScroll: true });
     });
@@ -2983,10 +3623,12 @@
       document.getElementById(field || 'input-title').focus({ preventScroll: true });
     });
     document.getElementById('btn-mobile-live-more').addEventListener('click', event => {
-      const mode = quick.dataset.mode;
-      openPanel(borderTab, true, event.detail === 0);
-      const group = document.getElementById(mode === 'border' ? 'group-dimensions' : 'group-typography');
-      const content = document.getElementById('tab-border');
+      const border = quick.dataset.mode === 'border';
+      openPanel(border ? borderTab : infoTab, true, event.detail === 0);
+      const group = document.getElementById(border ? 'group-dimensions' : 'group-typography');
+      const content = document.getElementById(border ? 'tab-border' : 'tab-info');
+      if (!border) document.getElementById('info-styles').open = true;
+      group.open = true;
       content.scrollTop += group.getBoundingClientRect().top - content.getBoundingClientRect().top;
     });
     panelEl.addEventListener('input', event => {
@@ -3010,21 +3652,30 @@
     document.getElementById('btn-info-upload').hidden = hasJobs;
     document.getElementById('info-caption-fields').hidden = !hasJobs;
     document.getElementById('info-automatic').hidden = !hasJobs;
+    document.getElementById('info-styles').hidden = !hasJobs;
     if (!hasJobs && !document.getElementById('mobile-live-adjustment').hidden) closeMobilePanel();
-    if (emptyState)  emptyState.hidden  = hasJobs;
-    if (previewArea) previewArea.hidden = !hasJobs;
+    if (emptyState)  emptyState.hidden  = hasJobs || state.layoutEditing;
+    if (previewArea) previewArea.hidden = !hasJobs && !state.layoutEditing;
     const batchBadge = document.getElementById('batch-count-badge');
     if (batchBadge) batchBadge.textContent = state.jobs.length;
     const syncBadge = document.getElementById('sync-count-badge');
     if (syncBadge) { syncBadge.textContent = Math.max(0, state.jobs.length - 1); syncBadge.hidden = state.jobs.length < 2; }
     const syncBtn = document.getElementById('btn-sync-edits');
     if (syncBtn) syncBtn.disabled = state.jobs.length < 2;
+    document.getElementById('btn-compare').hidden = state.layoutEditing;
+    const batchExport = document.getElementById('btn-export-batch');
+    const batchLabel = state.layoutEditing ? '导出全部画布页 ZIP' : '批量导出 ZIP';
+    batchExport.title = batchExport.dataset.tooltip = batchLabel;
+    batchExport.setAttribute('aria-label',batchLabel);
+    if (batchBadge) batchBadge.hidden = state.layoutEditing;
     const exportButton = document.getElementById('btn-export-single');
-    const disableSingleExport = !hasJobs || exportButton.classList.contains('is-busy');
+    const disableSingleExport = (!hasJobs && !state.layoutEditing) || exportButton.classList.contains('is-busy');
     exportButton.disabled = disableSingleExport;
     for (const id of SINGLE_EXPORT_TEXT_BUTTONS) document.getElementById(id).disabled = disableSingleExport;
-    ['btn-export-batch', 'btn-export-batch2', 'btn-compare']
+    batchExport.disabled = !hasJobs && !state.layoutEditing;
+    ['btn-export-batch2', 'btn-compare']
       .forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !hasJobs; });
+    editorUI.refreshFrameLayers?.();
     const btnClear = document.getElementById('btn-clear-session');
     if (btnClear) btnClear.hidden = !hasJobs;
     updateCropButton();
@@ -3052,6 +3703,7 @@
   }
 
   function pushHistorySnapshot(snapshot, label) {
+    if (state.layoutEditing) { CreativeTools.rememberPhotoEdits(snapshot); return; }
     state.undoStack.push({ snapshot, label });
     if (state.undoStack.length > 40) state.undoStack.shift();
     state.redoStack = [];
@@ -3082,6 +3734,7 @@
   }
 
   function undo() {
+    if (state.layoutEditing) { CreativeTools.editHistory(false); return; }
     const entry = state.undoStack.pop();
     if (!entry) return;
     state.redoStack.push({ snapshot: historySnapshot(), label: entry.label });
@@ -3091,6 +3744,7 @@
   }
 
   function redo() {
+    if (state.layoutEditing) { CreativeTools.editHistory(true); return; }
     const entry = state.redoStack.pop();
     if (!entry) return;
     state.undoStack.push({ snapshot: historySnapshot(), label: entry.label });
@@ -3100,8 +3754,9 @@
   }
 
   function updateHistoryButtons() {
-    for (const id of ['btn-undo', 'btn-mobile-undo']) document.getElementById(id).disabled = !state.undoStack.length;
-    for (const id of ['btn-redo', 'btn-mobile-redo']) document.getElementById(id).disabled = !state.redoStack.length;
+    const history = state.layoutEditing ? CreativeTools.historyState() : { undo:state.undoStack.length, redo:state.redoStack.length };
+    for (const id of ['btn-undo', 'btn-mobile-undo']) document.getElementById(id).disabled = !history.undo;
+    for (const id of ['btn-redo', 'btn-mobile-redo']) document.getElementById(id).disabled = !history.redo;
   }
 
   function getSyncTargets(mode) {
@@ -3115,7 +3770,7 @@
     return state.jobs.filter(j => j.id !== source.id);
   }
 
-  function openSyncModal(defaultTarget = 'remaining') {
+  function openSyncModal() {
     const source = activeJob();
     if (!source || state.jobs.length < 2) return showToast('请先导入至少两张照片', 'warn');
     const overlay = document.getElementById('sync-edits-overlay');
@@ -3127,6 +3782,7 @@
     document.getElementById('sync-selected-count').textContent = selected;
     document.getElementById('sync-all-count').textContent = all;
     document.getElementById('sync-source-summary').textContent = `以「${source.file.name}」为样板`;
+    const defaultTarget = selected ? 'selected' : remaining ? 'remaining' : 'all';
     const radio = document.querySelector(`input[name="sync-target"][value="${defaultTarget}"]`);
     if (radio) radio.checked = true;
     overlay.hidden = false;
@@ -3136,6 +3792,7 @@
   function closeSyncModal() {
     const overlay = document.getElementById('sync-edits-overlay');
     if (overlay) overlay.hidden = true;
+    document.getElementById('btn-sync-edits').focus({preventScroll:true});
   }
 
   function pickInfoFields(info, keys) {
@@ -3224,6 +3881,7 @@
       updateFilmstrip();
       scheduleSessionSave();
       closeSyncModal();
+      if (state.layoutEditing) CreativeTools.refreshLayoutPhotos();
       showToast(`已将当前编辑同步到 ${targets.length} 张照片`);
     } catch (e) {
       showToast('同步失败：' + e.message, 'error');
@@ -3252,6 +3910,7 @@
     const search = document.getElementById('preset-search');
     search?.addEventListener('input', () => { state.presetQuery = search.value; filterAndRenderCards(); });
     document.addEventListener('keydown', e => {
+      if (state.layoutEditing && (e.defaultPrevented || e.target.matches?.('input, select, textarea, [contenteditable]'))) return;
       if (e.key === 'Escape' && !document.getElementById('sync-edits-overlay')?.hidden) closeSyncModal();
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
@@ -3261,7 +3920,7 @@
     document.getElementById('btn-redo')?.addEventListener('click', redo);
     document.getElementById('btn-mobile-undo').addEventListener('click', undo);
     document.getElementById('btn-mobile-redo').addEventListener('click', redo);
-    document.getElementById('btn-sync-edits')?.addEventListener('click', () => openSyncModal('remaining'));
+    document.getElementById('btn-sync-edits')?.addEventListener('click', () => openSyncModal());
     document.getElementById('btn-sync-cancel')?.addEventListener('click', closeSyncModal);
     document.getElementById('btn-sync-confirm')?.addEventListener('click', applySyncEdits);
     document.getElementById('sync-edits-overlay')?.addEventListener('click', e => { if (e.target.id === 'sync-edits-overlay') closeSyncModal(); });
@@ -3280,12 +3939,6 @@
       fillInfoForm(job);
       fillBorderForm(preset, job); schedulePreview();
     });
-    document.getElementById('btn-apply-selected')?.addEventListener('click', () => {
-      if (!getSyncTargets('selected').length) return showToast('请先按住 Ctrl/⌘ 在底部胶片条多选目标照片', 'warn');
-      openSyncModal('selected');
-    });
-    document.getElementById('btn-apply-all')?.addEventListener('click', () => openSyncModal('all'));
-
     const filename = document.getElementById('output-filename');
     filename?.addEventListener('input', () => { state.exportFilenameTemplate = filename.value.trim() || '{name}_frame_{index}'; });
     const persist = document.getElementById('persist-originals');
@@ -3300,8 +3953,12 @@
     updateStorageUsage();
 
     let beforeEdit = null;
-    const panel = document.getElementById('panel-left');
-    panel?.addEventListener('focusin', e => { if (/input|select|textarea/i.test(e.target.tagName)) beforeEdit = historySnapshot(); }, true);
+    const panel = document.querySelector('.workspace');
+    panel?.addEventListener('focusin', e => {
+      const field = e.target;
+      const photoField = state.layoutEditing ? field.closest('#tab-info,#tab-border') : !field.closest('.layout-controls');
+      beforeEdit = field.matches('input,select,textarea') && photoField ? historySnapshot() : null;
+    }, true);
     panel?.addEventListener('change', e => {
       if (beforeEdit && /input|select|textarea/i.test(e.target.tagName)) pushHistorySnapshot(beforeEdit, '调整参数');
       beforeEdit = null;
@@ -3359,6 +4016,8 @@
         else exitCropMode(event.key === 'Enter');
       } else if (state.collageMode && event.key === 'Escape') {
         event.preventDefault(); event.stopImmediatePropagation(); exitCollageMode();
+      } else if (state.borderResizeMode && event.key === 'Escape') {
+        event.preventDefault(); exitBorderResizeMode();
       }
     }, { capture:true });
     const btnEnter  = document.getElementById('btn-adjust-crop');
@@ -3407,7 +4066,7 @@
     const preset = activePreset();
     // 只要有照片就显示裁切按钮
     const show = !!(job && preset);
-    btn.hidden = !show;
+    btn.hidden = !show || (state.layoutEditing && !CreativeTools.framePresetTarget());
 
     // 若已有自定义裁切，加 dot 提示
     btn.classList.toggle('has-crop', !!(job?.cropRect || job?.orientation));
@@ -3419,6 +4078,7 @@
     // 边框调整按钮：有照片时显示
     const btnBR = document.getElementById('btn-border-resize');
     if (btnBR) btnBR.hidden = !show;
+    document.getElementById('btn-border-dimensions').hidden = !show;
   }
 
   function updateCropTitle(preset, ratio) {
@@ -3439,12 +4099,16 @@
   }
 
   async function enterCropMode() {
-    const job    = activeJob();
-    if (!job) { showToast('请先上传照片', 'warn'); return; }
+    const job = state.layoutEditing ? CreativeTools.framePresetTarget() : activeJob();
+    if (!job) { showToast(state.layoutEditing ? '先点选要构图的照片图层。' : '请先上传照片','warn'); return; }
 
     const overlay = document.getElementById('crop-overlay');
     if (!overlay) return;
 
+    if (state.layoutEditing) {
+      if (job !== activeJob()) selectJob(job.id);
+      CreativeTools.usePhotoFrame(job.id);
+    }
     if (state.borderResizeMode) exitBorderResizeMode();
     if (state.textPosMode) exitTextPosMode();
     const btn = document.getElementById('btn-adjust-crop');
@@ -3464,6 +4128,7 @@
       document.getElementById('crop-transform-tools').hidden = false;
       overlay.hidden = false;
       state.cropMode = true;
+      editorUI.refreshFrameOutline?.();
       updateStickerTransformHandle();
 
       const cropCanvas = document.getElementById('crop-canvas');
@@ -4047,7 +4712,7 @@
 
       const fontSel = document.createElement('select');
       fontSel.setAttribute('aria-label', `额外文字行 ${i + 1} 字体`);
-      FontLibrary.populate(fontSel, line.font || '', true);
+      FontLibrary.populate(fontSel, line.font || '', { inherit: true });
       fontSel.addEventListener('change', () => {
         ensureExtraLinesOverride(job, baseLines);
         job.infoOverrides.extraLines[i].font = fontSel.value;
@@ -4086,11 +4751,8 @@
   // ══════════════════════════════════════════════════════════════════════════
   // 边框拖拽调整
   // ══════════════════════════════════════════════════════════════════════════
-  function ensureFrameLayout(job) {
-    if (job?.frameLayout) return job.frameLayout;
-    const layout = CanvasRenderer.getLastLayout();
-    if (!job || !layout) return null;
-    job.frameLayout = {
+  function frameFromLayout(layout) {
+    return {
       canvasW: layout.canvasW,
       canvasH: layout.canvasH,
       photoX: layout.bLeft,
@@ -4099,7 +4761,12 @@
       photoH: layout.photoH,
       referencePhotoLong: Math.max(layout.photoW, layout.photoH),
     };
-    return job.frameLayout;
+  }
+
+  function ensureFrameLayout(job) {
+    const layout = CanvasRenderer.getLastLayout();
+    if (!job || (!job.frameLayout && !layout)) return null;
+    return job.frameLayout ??= frameFromLayout(layout);
   }
 
   function syncBorderOverridesFromFrame(job) {
@@ -4136,9 +4803,9 @@
     return distance <= threshold ? { value: nearest, target: nearest } : { value, target: null };
   }
 
-  function snapMovingRect(position, size, containerSize, threshold) {
-    if (!state.frameSnapEnabled) return { value: position, guide: null };
-    const guides = [0, containerSize / 3, containerSize / 2, containerSize * 2 / 3, containerSize];
+  function snapMovingRect(position, size, containerSize, threshold, extraGuides = []) {
+    if (!state.frameSnapEnabled || threshold < 0) return { value: position, guide: null };
+    const guides = [0, containerSize / 3, containerSize / 2, containerSize * 2 / 3, containerSize, ...extraGuides];
     const anchors = [0, size / 2, size];
     let best = { value: position, guide: null, distance: threshold + 1 };
     for (const guide of guides) {
@@ -4202,19 +4869,47 @@
     });
   }
 
+  function finishBorderDrag(event) {
+    const drag = _borderDragState;
+    if (!drag || (event && drag.pointer !== event.pointerId)) return;
+    _borderDragState = null;
+    if (_rafPreview) { cancelAnimationFrame(_rafPreview); _rafPreview = null; }
+    if (drag.target.hasPointerCapture(drag.pointer)) drag.target.releasePointerCapture(drag.pointer);
+    document.body.classList.remove('border-frame-dragging');
+    drag.target.classList.remove('dragging');
+    if (drag.moved && event?.type !== 'pointerup') {
+      drag.job.frameLayout = drag.previousFrame;
+      drag.job.borderOverrides = drag.previousBorder;
+      if (drag.job === activeJob()) fillBorderForm(activePreset(),drag.job);
+      scheduleSessionSave();
+    } else if (drag.moved) pushHistorySnapshot(drag.historySnapshot, '调整边框');
+    else if (drag.type === 'move' && event?.type === 'pointerup') editorUI.selectAtCanvasPoint(event);
+    renderPreview();
+  }
+
   function setupBorderResizeMode() {
-    const btn = document.getElementById('btn-border-resize');
-    btn?.addEventListener('click', () => {
+    document.getElementById('btn-frame-done').onclick = () => {
+      if (state.layoutEditing) editorUI.inspectLayout();
+      else exitBorderResizeMode();
+      document.getElementById('btn-border-resize').focus({preventScroll:true});
+    };
+    for (const id of ['btn-border-resize','btn-border-dimensions']) document.getElementById(id).addEventListener('click', () => {
       if (state.borderResizeMode) exitBorderResizeMode();
-      else enterBorderResizeMode();
+      else if (state.layoutEditing) editorUI.openPhotoTools('border');
+      else if (activeJob()) {
+        if (matchMedia('(max-width: 768px)').matches) closeMobilePanel();
+        editorUI.selectFrameLayer('border',false);
+      }
     });
 
     const onBorderDragMove = (e) => {
-      if (!_borderDragState) return;
+      if (_borderDragState?.pointer !== e.pointerId) return;
       e.preventDefault();
       const drag = _borderDragState;
       const job = activeJob();
       if (!job) return;
+      if (!drag.moved && Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY) < 3) return;
+      drag.moved = true;
       const start = drag.startFrame;
       const frame = { ...start };
       const dx = (e.clientX - drag.startX) / drag.initialScaleX;
@@ -4226,10 +4921,12 @@
       const minPhoto = 40;
       drag.snapX = null;
       drag.snapY = null;
+      const thresholdX = e.altKey ? -1 : 8 / drag.initialScaleX;
+      const thresholdY = e.altKey ? -1 : 8 / drag.initialScaleY;
 
       if (drag.type === 'move') {
-        const snappedX = snapMovingRect(start.photoX + dx, start.photoW, start.canvasW, 8 / drag.initialScaleX);
-        const snappedY = snapMovingRect(start.photoY + dy, start.photoH, start.canvasH, 8 / drag.initialScaleY);
+        const snappedX = snapMovingRect(start.photoX + dx, start.photoW, start.canvasW, thresholdX);
+        const snappedY = snapMovingRect(start.photoY + dy, start.photoH, start.canvasH, thresholdY);
         frame.photoX = Math.max(0, Math.min(start.canvasW - start.photoW, snappedX.value));
         frame.photoY = Math.max(0, Math.min(start.canvasH - start.photoH, snappedY.value));
         frame.photoW = start.photoW;
@@ -4239,8 +4936,6 @@
       } else if (drag.type === 'inner') {
         const xTargets = [0, start.canvasW / 3, start.canvasW / 2, start.canvasW * 2 / 3, start.canvasW];
         const yTargets = [0, start.canvasH / 3, start.canvasH / 2, start.canvasH * 2 / 3, start.canvasH];
-        const thresholdX = 8 / drag.initialScaleX;
-        const thresholdY = 8 / drag.initialScaleY;
         let left = start.photoX;
         let right = start.photoX + start.photoW;
         let top = start.photoY;
@@ -4305,26 +5000,14 @@
       queueBorderPreview();
     };
 
-    const onBorderDragEnd = (e) => {
-      if (!_borderDragState) return;
-      const before = _borderDragState.historySnapshot;
-      if (_rafPreview) { cancelAnimationFrame(_rafPreview); _rafPreview = null; }
-      if (e?.currentTarget?.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-      _borderDragState = null;
-      document.body.classList.remove('border-frame-dragging');
-      document.getElementById('frame-photo-mover')?.classList.remove('dragging');
-      if (before) pushHistorySnapshot(before, '调整边框');
-      renderPreview();
-    };
-
     const beginFrameDrag = (e, type, corner, target) => {
-      if (!state.borderResizeMode) return;
+      if (!state.borderResizeMode || !e.isPrimary || e.button !== 0 || _borderDragState) return;
       e.preventDefault();
       e.stopPropagation();
       const layout = CanvasRenderer.getLastLayout();
       const job = activeJob();
       if (!layout || !job || !activePreset()) return;
-      const frame = ensureFrameLayout(job);
+      const frame = job.frameLayout || frameFromLayout(layout);
       const canvas = document.getElementById('canvas-preview');
       if (!frame || !canvas) return;
       ++_previewGeneration;
@@ -4335,6 +5018,7 @@
       canvas.style.maxWidth = 'none';
       canvas.style.maxHeight = 'none';
       _borderDragState = {
+        job, target, pointer:e.pointerId, moved:false, previousFrame:job.frameLayout, previousBorder:structuredClone(job.borderOverrides),
         corner,
         type,
         startX: e.clientX,
@@ -4352,21 +5036,19 @@
       if (type === 'move') target.classList.add('dragging');
     };
 
-    document.querySelectorAll('.br-handle').forEach(handle => {
-      handle.addEventListener('pointerdown', (e) => {
-        beginFrameDrag(e, handle.dataset.type, handle.dataset.corner, handle);
-      });
-
+    const edgeDirection = { top:'t', bottom:'b', left:'l', right:'r' };
+    document.querySelectorAll('.br-handle, .br-line').forEach(handle => {
+      const corner = handle.dataset.corner || edgeDirection[handle.dataset.line];
+      handle.dataset.tooltip = handle.dataset.type === 'outer' ? '外框 · 调整画布大小' : '内框 · 调整照片范围';
+      handle.addEventListener('pointerdown', e => beginFrameDrag(e,handle.dataset.type,corner,handle));
       handle.addEventListener('pointermove', onBorderDragMove);
-      handle.addEventListener('pointerup', onBorderDragEnd);
-      handle.addEventListener('pointercancel', onBorderDragEnd);
+      for (const type of ['pointerup','pointercancel','lostpointercapture']) handle.addEventListener(type,finishBorderDrag);
     });
 
     const mover = document.getElementById('frame-photo-mover');
     mover?.addEventListener('pointerdown', e => beginFrameDrag(e, 'move', 'move', mover));
     mover?.addEventListener('pointermove', onBorderDragMove);
-    mover?.addEventListener('pointerup', onBorderDragEnd);
-    mover?.addEventListener('pointercancel', onBorderDragEnd);
+    for (const type of ['pointerup','pointercancel','lostpointercapture']) mover.addEventListener(type,finishBorderDrag);
 
     // Canvas 尺寸变化时重新定位内外框、网格和抓手；滚动预览区时
     // 也需要同步使用 fixed 定位的编辑浮层。
@@ -4375,6 +5057,7 @@
     if (previewCanvas && typeof ResizeObserver !== 'undefined') {
       const borderOverlayObserver = new ResizeObserver(scheduleBorderOverlaySync);
       borderOverlayObserver.observe(previewCanvas);
+      borderOverlayObserver.observe(previewWrapper);
     }
     previewWrapper?.addEventListener('scroll', scheduleBorderOverlaySync, { passive: true });
 
@@ -4394,15 +5077,25 @@
       e.currentTarget.classList.toggle('active', state.frameGridEnabled);
       updateBorderResizeHandles();
     });
-    document.getElementById('btn-frame-snap')?.addEventListener('click', e => {
-      state.frameSnapEnabled = !state.frameSnapEnabled;
-      e.currentTarget.classList.toggle('active', state.frameSnapEnabled);
-    });
+    editorUI.setSnapping = enabled => {
+      state.frameSnapEnabled = enabled;
+      for (const id of ['btn-frame-snap','btn-sticker-snap']) {
+        const button = document.getElementById(id);
+        button.classList.toggle('active',enabled);
+        button.setAttribute('aria-pressed',String(enabled));
+      }
+      const layoutToggle = document.getElementById('carousel-snap');
+      if (layoutToggle) layoutToggle.checked = enabled;
+    };
+    for (const id of ['btn-frame-snap','btn-sticker-snap']) {
+      document.getElementById(id).onclick = () => editorUI.setSnapping(!state.frameSnapEnabled);
+    }
     document.querySelectorAll('.frame-align-btn').forEach(button => {
       button.addEventListener('click', () => {
         const job = activeJob();
+        if (!job || !CanvasRenderer.getLastLayout()) return;
+        recordHistory('对齐照片');
         const f = ensureFrameLayout(job);
-        if (!job || !f) return;
         const action = button.dataset.frameAlign;
         if (action === 'left') f.photoX = 0;
         if (action === 'h-center') f.photoX = (f.canvasW - f.photoW) / 2;
@@ -4477,8 +5170,8 @@
       if (!pos) return;
       l.style.left   = pos.left   + 'px';
       l.style.top    = pos.top    + 'px';
-      l.style.width  = pos.width  + 'px';
-      l.style.height = pos.height + 'px';
+      if (l.dataset.line === 'top' || l.dataset.line === 'bottom') l.style.width = pos.width + 'px';
+      else l.style.height = pos.height + 'px';
     });
 
     // 对称参考线
@@ -4505,13 +5198,39 @@
     updateFrameGrid(rect, f, _borderDragState.snapX, _borderDragState.snapY);
   }
 
+  function syncBorderResizeButtons(active) {
+    for (const id of ['btn-border-resize','btn-border-dimensions']) {
+      const button = document.getElementById(id);
+      button.classList.toggle('active',active);
+      button.setAttribute('aria-pressed',String(active));
+    }
+  }
+
+  let layoutFrameZoom;
   function enterBorderResizeMode() {
+    if (state.borderResizeMode) return true;
+    if (state.layoutEditing) {
+      const target = CreativeTools.selectFrameTarget();
+      if (!target) { showToast('先选中要调整边框的照片', 'warn'); return false; }
+      if (activeJob()?.id !== target.id) selectJob(target.id);
+      CreativeTools.usePhotoFrame(target.id);
+      layoutFrameZoom = state.zoom;
+      CanvasRenderer.setLastLayout(null);
+    }
+    if (!activeJob()) return false;
     if (state.textPosMode) exitTextPosMode();
+    if (state.cropMode) exitCropMode(false);
     state.borderResizeMode = true;
+    if (state.layoutEditing) {
+      document.querySelector('.workspace').classList.add('editing-photo-frame');
+      setZoom('fit');
+      renderPreview();
+    }
+    editorUI.refreshFrameOutline?.();
     updateStickerTransformHandle();
-    document.getElementById('btn-border-resize')?.classList.add('active');
+    syncBorderResizeButtons(true);
     const overlay = document.getElementById('border-resize-overlay');
-    if (overlay) overlay.hidden = false;
+    if (overlay) overlay.hidden = !CanvasRenderer.getLastLayout();
     const tools = document.getElementById('frame-tools');
     if (tools) {
       tools.hidden = false;
@@ -4523,12 +5242,15 @@
     document.getElementById('btn-frame-grid')?.classList.toggle('active', state.frameGridEnabled);
     document.getElementById('btn-frame-snap')?.classList.toggle('active', state.frameSnapEnabled);
     updateBorderResizeHandles();
+    return true;
   }
 
   function exitBorderResizeMode() {
+    if (_borderDragState) finishBorderDrag();
     state.borderResizeMode = false;
+    editorUI.refreshFrameOutline?.();
     updateStickerTransformHandle();
-    document.getElementById('btn-border-resize')?.classList.remove('active');
+    syncBorderResizeButtons(false);
     const overlay = document.getElementById('border-resize-overlay');
     if (overlay) overlay.hidden = true;
     const tools = document.getElementById('frame-tools');
@@ -4537,8 +5259,6 @@
       tools?.closest('.preview-toolbar')?.scrollTo({ left: 0, behavior: 'auto' });
     }
     document.getElementById('frame-grid')?.classList.remove('visible');
-    _borderDragState = null;
-    document.body.classList.remove('border-frame-dragging');
     const preview = document.getElementById('canvas-preview');
     if (preview) preview.style.transform = '';
 
@@ -4548,8 +5268,13 @@
     if (guideV) guideV.style.display = 'none';
     if (guideH) guideH.style.display = 'none';
 
-    // 退出时渲染最终结果，让用户看到新的边框效果
-    schedulePreview();
+    if (state.layoutEditing) {
+      document.querySelector('.workspace').classList.remove('editing-photo-frame');
+      CanvasRenderer.setLastLayout(null);
+      CreativeTools.restoreFramePage();
+      setZoom(layoutFrameZoom ?? 'fit');
+      layoutFrameZoom = undefined;
+    } else schedulePreview();
   }
 
   function updateBorderResizeHandles() {
@@ -4562,6 +5287,8 @@
     if (!layout || !canvas) return;
 
     overlay.hidden = false;
+    const viewport = document.getElementById('preview-wrapper').getBoundingClientRect();
+    overlay.style.clipPath = `inset(${viewport.top}px calc(100% - ${viewport.right}px) calc(100% - ${viewport.bottom}px) ${viewport.left}px)`;
 
     const rect   = canvas.getBoundingClientRect();
     const scaleX = rect.width  / (canvas.width  || 1);
@@ -4632,8 +5359,8 @@
       if (!pos) return;
       line.style.left   = pos.left   + 'px';
       line.style.top    = pos.top    + 'px';
-      line.style.width  = pos.width  + 'px';
-      line.style.height = pos.height + 'px';
+      if (line.dataset.line === 'top' || line.dataset.line === 'bottom') line.style.width = pos.width + 'px';
+      else line.style.height = pos.height + 'px';
     });
 
     // ── 对称检测 + 数值标签 ─────────────────────────────────────────────────
@@ -4790,6 +5517,7 @@
 
     // Esc 退出文字位置模式
     document.addEventListener('keydown', e => {
+      if (state.layoutEditing) return;
       if (e.key === 'Escape' && state.textPosMode && !state.cropMode && !state.slotCropMode) {
         exitTextPosMode();
         return;
@@ -4816,6 +5544,7 @@
   function enterTextPosMode() {
     if (state.borderResizeMode) exitBorderResizeMode();
     state.textPosMode = true;
+    editorUI.refreshFrameOutline?.();
     updateStickerTransformHandle();
     document.getElementById('btn-text-pos')?.classList.add('active');
     updateTextPosHandle();
@@ -4823,6 +5552,7 @@
 
   function exitTextPosMode() {
     state.textPosMode = false;
+    editorUI.refreshFrameOutline?.();
     const quick = document.getElementById('mobile-live-adjustment');
     if (quick.dataset.mode === 'text') quick.hidden = true;
     updateStickerTransformHandle();
@@ -4940,7 +5670,6 @@
     setupStickerTransform();
     const stickerCanvas = document.getElementById('canvas-preview');
     const previewWrapper = document.getElementById('preview-wrapper');
-    stickerCanvas?.addEventListener('pointerdown', selectStickerAtPointer);
     previewWrapper?.addEventListener('dragover', e => {
       if (![...e.dataTransfer.types].includes('application/x-photoframe-sticker')) return;
       e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; previewWrapper.classList.add('sticker-drop-active');
@@ -4957,7 +5686,7 @@
       addSticker(asset, { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height });
     });
     document.addEventListener('keydown', e => {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && state.activeTab === 'stickers' && state.selectedStickerId && !/input|textarea|select/i.test(document.activeElement?.tagName || '')) {
+      if (!state.layoutEditing && (e.key === 'Delete' || e.key === 'Backspace') && state.activeTab === 'stickers' && state.selectedStickerId && !/input|textarea|select/i.test(document.activeElement?.tagName || '')) {
         e.preventDefault(); deleteSelectedSticker();
       }
     });
@@ -5061,35 +5790,30 @@
     renderStickerCategories(); renderStickerGrid(); showToast(`已加入个人贴图库：${asset.name}`);
   }
 
-  function addSticker(asset, position = { x: .5, y: .5 }) {
+  function addSticker(asset, position) {
+    if (state.layoutEditing) { CreativeTools.addLayoutSticker(asset,position); return; }
     const job = activeJob();
     if (!job) return showToast('请先上传照片', 'warn');
     const before = historySnapshot();
     job.stickers ||= [];
     const defaultScale = asset.scale ?? (asset.category === 'film-135' ? .22 : asset.category === 'film-120' ? .26 : asset.category.startsWith('camera-') ? .20 : .18);
     const sticker = { id: uid(), assetId: asset.id, name: asset.name, src: asset.src, ratio: asset.ratio || 1, attribution: asset.attribution || null,
-      x: Math.max(0, Math.min(1, position.x ?? .5)), y: Math.max(0, Math.min(1, position.y ?? .5)), scale: defaultScale, rotation: 0, opacity: 1,
+      x: Math.max(0, Math.min(1, position?.x ?? .5)), y: Math.max(0, Math.min(1, position?.y ?? .5)), scale: defaultScale, rotation: 0, opacity: 1,
       strokeWidth: 0, strokeColor: '#ffffff', shadowEnabled: true, shadowBlur: .035, shadowDistance: .025, shadowOpacity: .28 };
     if (asset.terrain) sticker.terrain = asset.terrain;
-    job.stickers.push(sticker); state.selectedStickerId = sticker.id;
-    pushHistorySnapshot(before, sticker.terrain ? '添加地图叠层' : '添加贴图'); syncStickerInspector(); schedulePreview();
+    job.stickers.push(sticker);
+    pushHistorySnapshot(before, sticker.terrain ? '添加地图叠层' : '添加贴图');
+    editorUI.selectFrameLayer(sticker.id);
+    schedulePreview();
   }
 
-  function selectStickerAtPointer(e) {
-    if (state.activeTab !== 'stickers') return;
-    const job = activeJob(); const canvas = e.currentTarget; const rect = canvas.getBoundingClientRect();
-    if (!job?.stickers?.length || !rect.width) return;
-    const px = (e.clientX - rect.left) / rect.width * canvas.width;
-    const py = (e.clientY - rect.top) / rect.height * canvas.height;
-    const shorter = Math.min(canvas.width, canvas.height);
-    const hit = [...job.stickers].reverse().find(sticker => {
-      const cx = (sticker.x ?? .5) * canvas.width; const cy = (sticker.y ?? .5) * canvas.height;
-      const angle = -(sticker.rotation || 0) * Math.PI / 180; const dx = px - cx; const dy = py - cy;
+  function hitCanvasSticker(job,layout,px,py) {
+    return [...(job.stickers || [])].reverse().find(sticker => {
+      const { x,y,width,height } = CanvasRenderer.stickerFrameGeometry(layout,sticker);
+      const angle = -(sticker.rotation || 0) * Math.PI / 180; const dx = px - x; const dy = py - y;
       const localX = dx * Math.cos(angle) - dy * Math.sin(angle); const localY = dx * Math.sin(angle) + dy * Math.cos(angle);
-      const width = shorter * sticker.scale; const height = width / Math.max(.05, sticker.ratio || 1);
       return Math.abs(localX) <= width / 2 && Math.abs(localY) <= height / 2;
     });
-    if (hit) { state.selectedStickerId = hit.id; syncStickerInspector(); e.preventDefault(); e.stopPropagation(); }
   }
 
   function deleteSelectedSticker() {
@@ -5097,7 +5821,7 @@
     if (!job || !sticker) return;
     const before = historySnapshot();
     job.stickers = job.stickers.filter(item => item.id !== sticker.id); state.selectedStickerId = null;
-    pushHistorySnapshot(before, '删除贴图'); syncStickerInspector(); schedulePreview();
+    pushHistorySnapshot(before, '删除贴图'); syncStickerInspector(); editorUI.refreshFrameLayers(); schedulePreview();
   }
 
   function duplicateSelectedSticker() {
@@ -5105,23 +5829,32 @@
     if (!job || !sticker) return;
     const before = historySnapshot();
     const copy = { ...structuredClone(sticker), id: uid(), x: Math.min(.95, sticker.x + .035), y: Math.min(.95, sticker.y + .035) };
-    job.stickers.push(copy); state.selectedStickerId = copy.id;
-    pushHistorySnapshot(before, '复制贴图'); syncStickerInspector(); schedulePreview();
+    job.stickers.push(copy);
+    pushHistorySnapshot(before, '复制贴图'); editorUI.selectFrameLayer(copy.id); schedulePreview();
   }
 
   function moveStickerLayer(front) {
     const job = activeJob(); const sticker = selectedSticker();
     if (!job || !sticker) return;
-    const before = historySnapshot(); const index = job.stickers.indexOf(sticker);
+    const index = job.stickers.indexOf(sticker);
+    if (index === (front ? job.stickers.length - 1 : 0)) return;
+    const before = historySnapshot();
     job.stickers.splice(index, 1); front ? job.stickers.push(sticker) : job.stickers.unshift(sticker);
-    pushHistorySnapshot(before, front ? '贴图置顶' : '贴图置底'); schedulePreview();
+    pushHistorySnapshot(before, front ? '贴图置顶' : '贴图置底'); syncStickerInspector(); editorUI.refreshFrameLayers(); schedulePreview();
   }
 
   function syncStickerInspector() {
+    if (state.layoutEditing) {
+      document.getElementById('sticker-inspector').hidden = true;
+      return;
+    }
     const sticker = selectedSticker(); const inspector = document.getElementById('sticker-inspector');
     if (inspector) inspector.hidden = !sticker;
     terrainEditor?.sync(sticker);
     if (!sticker) { updateStickerTransformHandle(); return; }
+    const stickers = activeJob().stickers;
+    document.getElementById('btn-sticker-back').disabled = sticker === stickers[0];
+    document.getElementById('btn-sticker-front').disabled = sticker === stickers[stickers.length-1];
     document.getElementById('sticker-selected-name').textContent = sticker.name;
     document.getElementById('sticker-image-effects').hidden = Boolean(sticker.terrain);
     document.getElementById('sticker-scale').max = sticker.terrain ? 1.2 : .7;
@@ -5147,36 +5880,96 @@
   function updateStickerTransformHandle() {
     const handle = document.getElementById('sticker-transform-handle'); const sticker = selectedSticker(); const canvas = document.getElementById('canvas-preview');
     if (!handle) return;
-    if (!sticker || state.activeTab !== 'stickers' || state.cropMode || state.slotCropMode ||
+    if (state.layoutEditing || !sticker || state.activeTab !== 'stickers' || state.cropMode || state.slotCropMode ||
       state.borderResizeMode || state.textPosMode || !canvas || !canvas.width) { handle.hidden = true; return; }
-    const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) { handle.hidden = true; return; }
-    const shorter = Math.min(canvas.width, canvas.height); const width = shorter * sticker.scale * rect.width / canvas.width; const height = width / Math.max(.05, sticker.ratio || 1);
-    const cx = rect.left + sticker.x * rect.width; const cy = rect.top + sticker.y * rect.height;
+    const rect = canvas.getBoundingClientRect(), layout = CanvasRenderer.getLastLayout();
+    if (!rect.width || !rect.height || !layout) { handle.hidden = true; return; }
+    const geometry = CanvasRenderer.stickerFrameGeometry(layout,sticker);
+    const sx = rect.width / layout.canvasW, sy = rect.height / layout.canvasH;
+    const width = geometry.width * sx, height = geometry.height * sy;
+    const cx = rect.left + geometry.x * sx, cy = rect.top + geometry.y * sy;
+    handle.classList.toggle('compact',width < 130);
     handle.hidden = false; handle.style.left = `${cx - width / 2}px`; handle.style.top = `${cy - height / 2}px`;
-    handle.style.width = `${Math.max(24, width)}px`; handle.style.height = `${Math.max(18, height)}px`; handle.style.transform = `rotate(${sticker.rotation || 0}deg)`;
+    handle.style.width = `${width}px`; handle.style.height = `${height}px`; handle.style.transform = `rotate(${sticker.rotation || 0}deg)`;
     handle.dataset.cx = cx; handle.dataset.cy = cy; document.getElementById('sticker-handle-label').textContent = sticker.name;
+  }
+
+  function stickerExtent(sticker, layout) {
+    const {x,y,width,height} = CanvasRenderer.stickerFrameGeometry(layout,sticker);
+    return CanvasRenderer.rotatedExtent(x,y,width,height,sticker.rotation);
+  }
+
+  function stickerSnapTargets(job, sticker, layout) {
+    const targets = CanvasRenderer.rotatedExtent(layout.bLeft + layout.photoW/2,layout.bTop + layout.photoH/2,layout.photoW,layout.photoH);
+    for (const other of job.stickers || []) {
+      if (other.id === sticker.id || other.opacity === 0) continue;
+      const extent = stickerExtent(other,layout);
+      targets.x.push(...extent.x);
+      targets.y.push(...extent.y);
+    }
+    return targets;
   }
 
   function setupStickerTransform() {
     const handle = document.getElementById('sticker-transform-handle'); if (!handle) return;
+    const guides = document.getElementById('sticker-snap-guides');
     handle.addEventListener('pointerdown', e => {
-      if (e.target.closest('button')) return;
+      if (!e.isPrimary || e.button !== 0 || _stickerDragState || e.target.closest('button')) return;
       const sticker = selectedSticker(); const canvas = document.getElementById('canvas-preview'); if (!sticker || !canvas) return;
+      const layout = CanvasRenderer.getLastLayout();
+      if (!layout) return;
       e.preventDefault(); e.stopPropagation(); handle.setPointerCapture(e.pointerId);
       const rect = canvas.getBoundingClientRect(); const cx = Number(handle.dataset.cx); const cy = Number(handle.dataset.cy);
       const mode = e.target.classList.contains('sticker-transform-corner') ? 'scale' : e.target.classList.contains('sticker-transform-rotate') ? 'rotate' : 'move';
-      _stickerDragState = { mode, sticker, rect, startX: e.clientX, startY: e.clientY, x: sticker.x, y: sticker.y, scale: sticker.scale, rotation: sticker.rotation || 0, distance: Math.hypot(e.clientX - cx, e.clientY - cy) || 1, angle: Math.atan2(e.clientY - cy, e.clientX - cx), cx, cy, before: historySnapshot() };
+      _stickerDragState = { mode, sticker, rect, layout, pointer:e.pointerId, moved:false,
+        extent:stickerExtent(sticker,layout), targets:stickerSnapTargets(activeJob(),sticker,layout),
+        startX:e.clientX, startY:e.clientY, x:sticker.x, y:sticker.y, scale:sticker.scale, rotation:sticker.rotation || 0,
+        distance:Math.hypot(e.clientX-cx,e.clientY-cy) || 1, angle:Math.atan2(e.clientY-cy,e.clientX-cx), cx,cy, before:historySnapshot() };
+      Object.assign(guides.style,{ left:rect.left+'px', top:rect.top+'px', width:rect.width+'px', height:rect.height+'px' });
     });
     handle.addEventListener('pointermove', e => {
-      const d = _stickerDragState; if (!d) return;
-      if (d.mode === 'move') { d.sticker.x = Math.max(0, Math.min(1, d.x + (e.clientX - d.startX) / d.rect.width)); d.sticker.y = Math.max(0, Math.min(1, d.y + (e.clientY - d.startY) / d.rect.height)); }
+      const d = _stickerDragState; if (d?.pointer !== e.pointerId) return;
+      const dx = e.clientX-d.startX, dy = e.clientY-d.startY;
+      if (!d.moved && Math.hypot(dx,dy) < 3) return;
+      d.moved = true;
+      handle.classList.add('transforming');
+      if (d.mode === 'move') {
+        for (const axis of ['x','y']) {
+          const length = axis === 'x' ? d.layout.canvasW : d.layout.canvasH;
+          const scale = (axis === 'x' ? d.rect.width : d.rect.height) / length;
+          const delta = (axis === 'x' ? dx : dy) / scale;
+          const [start,,end] = d.extent[axis];
+          const size = end-start;
+          const snap = snapMovingRect(start+delta,size,length,e.altKey ? -1 : 7/scale,d.targets[axis]);
+          const center = (snap.value + size/2) / length;
+          d.sticker[axis] = Math.max(0,Math.min(1,center));
+          const line = guides.querySelector('[data-axis="'+axis+'"]');
+          line.hidden = snap.guide == null || d.sticker[axis] !== center;
+          if (!line.hidden) line.style[axis === 'x' ? 'left' : 'top'] = (snap.guide/length*100)+'%';
+        }
+        guides.hidden = false;
+      }
       else if (d.mode === 'scale') d.sticker.scale = Math.max(.04, Math.min(d.sticker.terrain ? 1.2 : .7, d.scale * Math.hypot(e.clientX - d.cx, e.clientY - d.cy) / d.distance));
       else d.sticker.rotation = Math.round(d.rotation + (Math.atan2(e.clientY - d.cy, e.clientX - d.cx) - d.angle) * 180 / Math.PI);
       syncStickerInspector(); schedulePreviewNow();
     });
-    const finish = () => { if (!_stickerDragState) return; pushHistorySnapshot(_stickerDragState.before, '变换贴图'); _stickerDragState = null; scheduleSessionSave(); };
-    handle.addEventListener('pointerup', finish); handle.addEventListener('pointercancel', finish);
+    const finish = event => {
+      const drag = _stickerDragState;
+      if (drag?.pointer !== event.pointerId) return;
+      _stickerDragState = null;
+      handle.classList.remove('transforming');
+      guides.hidden = true;
+      if (!drag.moved) return;
+      if (event.type !== 'pointerup') {
+        for (const key of ['x','y','scale','rotation']) drag.sticker[key] = drag[key];
+        syncStickerInspector(); schedulePreviewNow();
+        return;
+      }
+      if (['x','y','scale','rotation'].some(key => drag.sticker[key] !== drag[key])) {
+        pushHistorySnapshot(drag.before, '变换贴图'); scheduleSessionSave();
+      }
+    };
+    for (const type of ['pointerup','pointercancel','lostpointercapture']) handle.addEventListener(type,finish);
   }
 
   // ══════════════════════════════════════════════════════════════════════════

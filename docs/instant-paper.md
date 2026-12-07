@@ -16,10 +16,10 @@ PhotoFrame 按品牌和相纸规格提供实体相纸风格。Polaroid（宝丽�
 
 ## 白框实物参考
 
-- **Polaroid 经典白框**参考官方 i-Type 尺寸照片及 SX-70 实拍样张。外角保留很小的钝角，白边是错排行的细压点，压纹在底端封边减弱。[i-Type 尺寸实拍](https://support.polaroid.com/hc/en-us/articles/115012363647-What-are-Polaroid-photo-dimensions) · [SX-70 样张，Joep Gottemaker](https://www.polaroid.com/en_us/products/color-sx-70-film-five-pack)
+- **Polaroid 经典白框**参考官方 i-Type 尺寸照片及 SX-70 实拍样张。外角保留很小的钝角，白边有细密的斜向压点，压纹在底端封边减弱。[i-Type 尺寸实拍](https://support.polaroid.com/hc/en-us/articles/115012363647-What-are-Polaroid-photo-dimensions) · [SX-70 样张，Joep Gottemaker](https://www.polaroid.com/en_us/products/color-sx-70-film-five-pack)
 - **instax Mini 白框**参考富士白框规格图、官方相纸细节图和正反面实拍。预设的底留白约 17 mm，上沿轻微圆角，底角斜切约 1 mm。相窗下方约 4 mm 处是一道浅接缝，白度按普通光线下的成品呈现。[富士白框样张](https://houseofphotography-th.fujifilm.com/products/instax-mini-film-ww) · [富士官方相纸细节](https://instax.com/mini_evo_cinema/sample/movie_03.html) · [Dom Varney 的正反面实拍](https://domvarney.com/2016/11/07/instax-sp2-part-1/)
 
-白度和压纹对比度依据可见参考图调校，扫描的色阶和实拍照明会影响数值。边角与接缝尺寸为从图像估算。
+宝丽来金属版在边框上使用方向性高光与更深的压纹阴影，金箔明暗随反光位置渐变。白度和压纹对比度依据可见参考图调校，扫描的色阶和实拍照明会影响数值。边角与接缝尺寸为从图像估算。
 
 ## Polaroid 宝丽来
 

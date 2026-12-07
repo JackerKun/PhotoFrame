@@ -110,21 +110,23 @@ window.FontLibrary = (() => {
     selectValue(select, value);
   }
 
-  function populate(select, value, inherit = false) {
+  function populate(select, value, { inherit = false, preview = true } = {}) {
     select._fontInherit = inherit;
     renderOptions(select, value);
     select.dataset.fontPicker = 'true';
-    const preview = document.createElement('div');
-    preview.className = 'font-preview';
-    select._fontPreview = preview;
-    // Extra-line selects are populated before insertion into the document.
-    queueMicrotask(() => {
-      if (!select.isConnected) return;
-      const item = select.closest('.extra-line-item');
-      if (item) item.appendChild(preview);
-      else select.after(preview);
-      updatePreview(select);
-    });
+    if (preview) {
+      const sample = document.createElement('div');
+      sample.className = 'font-preview';
+      select._fontPreview = sample;
+      // Extra-line selects are populated before insertion into the document.
+      queueMicrotask(() => {
+        if (!select.isConnected) return;
+        const item = select.closest('.extra-line-item');
+        if (item) item.appendChild(sample);
+        else select.after(sample);
+        updatePreview(select);
+      });
+    }
     select.addEventListener('change', () => {
       if (select.value) {
         try { localStorage.setItem('pf_recent_fonts', JSON.stringify([select.value, ...recentFonts().filter(font => font !== select.value)].slice(0, 6))); } catch {}

@@ -12,8 +12,11 @@ test('Escape closes only the photo picker, then slot crop, then the collage',asy
  await page.keyboard.press('Escape');await expect(page.locator('#collage-overlay')).toBeHidden();
 });
 
-test('Enter completes composition from a focused tool and entering composition exits border editing',async({page})=>{
- await start(page);await page.locator('#btn-border-resize').click();await expect(page.locator('#border-resize-overlay')).toBeVisible();await page.locator('#btn-adjust-crop').click();await expect(page.locator('#crop-overlay')).toBeVisible();await expect(page.locator('#border-resize-overlay')).toBeHidden();await expect(page.locator('#frame-tools')).toBeHidden();await expect(page.locator('#btn-border-resize')).not.toHaveClass(/active/);await expect(page.locator('#frame-grid')).not.toHaveClass(/visible/);
+test('Enter completes composition from a focused tool and entering composition exits border editing',async({page},testInfo)=>{
+ await start(page);
+ if (testInfo.project.name === 'desktop') await page.locator('.panel-tab[data-tab="border"]').click();
+ else await page.locator('#btn-border-resize').click();
+ await expect(page.locator('#border-resize-overlay')).toBeVisible();await page.locator('#btn-adjust-crop').click();await expect(page.locator('#crop-overlay')).toBeVisible();await expect(page.locator('#border-resize-overlay')).toBeHidden();await expect(page.locator('#frame-tools')).toBeHidden();await expect(page.locator('#btn-border-resize')).not.toHaveClass(/active/);await expect(page.locator('#frame-grid')).not.toHaveClass(/visible/);
  await page.locator('#btn-crop-reset').click();await page.keyboard.press('ArrowRight');await page.keyboard.press('Enter');await expect(page.locator('#crop-overlay')).toBeHidden();await expect(page.locator('#border-resize-overlay')).toBeHidden();await page.locator('#btn-adjust-crop').click();await expect(page.locator('#crop-overlay')).toBeVisible();await page.locator('#btn-crop-done').focus();await page.keyboard.press('Enter');await expect(page.locator('#crop-overlay')).toBeHidden();
 });
 

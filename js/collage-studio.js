@@ -405,7 +405,6 @@ window.CollageStudio = (() => {
     $('collage-overlay').addEventListener('input',e=>{if(e.target.closest('.cs-controls,.cs-toolbar,.cs-library-card,.cs-page-bar'))return;clearTimeout(legacyTimer);legacyTimer=setTimeout(changed,350);});
     $('collage-overlay').addEventListener('click',e=>{if(e.target.closest('[id^="btn-collage"],[data-collage-align],.collage-slot-btn'))setTimeout(()=>{if(state.collageLayout)changed();},0);});
     document.addEventListener('keydown',e=>{if(e.target.closest?.('dialog[open]')||state.cropMode||state.slotCropMode||!$('photo-picker-overlay').hidden)return;if(!state.collageMode||e.target.matches('input,textarea,select'))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.stopImmediatePropagation();undo(e.shiftKey);}},{capture:true});
-    $('cs-pages').addEventListener('wheel',e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){e.preventDefault();$('cs-pages').scrollLeft+=e.deltaY;}},{passive:false});
     setupGestures();renderTemplates();
   }
   let legacyTimer;
